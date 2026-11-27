@@ -214,6 +214,10 @@
                                     <PasswordBox x:Name="Password" Style="{StaticResource Field}" MaxLength="4096"/>
                                 </StackPanel>
                             </Grid>
+                            <StackPanel x:Name="PrivateKeyPanel" Margin="0,0,0,14" Visibility="Collapsed">
+                                <Label Content="Private-key _passphrase" Target="{Binding ElementName=KeyPassphrase}" Padding="0,0,0,5"/>
+                                <PasswordBox x:Name="KeyPassphrase" Style="{StaticResource Field}" MaxLength="4096"/>
+                            </StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="Save .ovpn as…" Click="ExportClicked" Style="{StaticResource Action}"/>
                                 <Button x:Name="RemoveProfileButton" Content="Remove profile" Click="RemoveProfileClicked"

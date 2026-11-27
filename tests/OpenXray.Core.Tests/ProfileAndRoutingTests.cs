@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Org.BouncyCastle.OpenSsl;
+using Org.BouncyCastle.Security;
 
 namespace OpenXray.Core.Tests;
 
@@ -35,6 +38,82 @@ public class ProfileAndRoutingTests
         Assert.Equal("tcp", profile.Endpoint.GetProperty("servers")[1].GetProperty("network").GetString());
         Assert.Equal("Company VPN", profile.Endpoint.GetProperty("tls").GetProperty("server_name").GetString());
     }
+
+    [Fact]
+    public void EncryptedPrivateKeyCanBeImportedAndExportedUnchanged()
+    {
+        using var key = RSA.Create(2048);
+        string encrypted = key.ExportEncryptedPkcs8PrivateKeyPem("test-key-passphrase",
+            new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 1_000));
+        byte[] source = ProfileWithKey(encrypted, "askpass");
+
+        var profile = OpenVpnProfile.Parse(source);
+
+        Assert.True(profile.RequiresCredentials);
+        Assert.True(profile.RequiresPrivateKeyPassphrase);
+        Assert.Equal(source, profile.SavedFile);
+        AssertEngineCanReadKey(profile, key);
+    }
+
+    [Fact]
+    public void LegacyEncryptedPemUsesThePrivateKeyPassphrase()
+    {
+        using var key = RSA.Create(2048);
+        using var output = new StringWriter();
+        new PemWriter(output).WriteObject(DotNetUtilities.GetRsaKeyPair(key), "AES-256-CBC",
+            "test-key-passphrase".ToCharArray(), new SecureRandom());
+        byte[] source = ProfileWithKey(output.ToString(), "askpass passphrase.txt");
+        var profile = OpenVpnProfile.Parse(source, _ => throw new InvalidOperationException("Do not read password files."));
+
+        Assert.True(profile.RequiresPrivateKeyPassphrase);
+        AssertEngineCanReadKey(profile, key);
+    }
+
+    [Fact]
+    public void WrongPrivateKeyPassphraseDoesNotChangeTheSavedProfile()
+    {
+        using var key = RSA.Create(2048);
+        string encrypted = key.ExportEncryptedPkcs8PrivateKeyPem("test-key-passphrase",
+            new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 1_000));
+        var source = ProfileWithKey(encrypted);
+        var profile = OpenVpnProfile.Parse(source);
+
+        Assert.Throws<CryptographicException>(() =>
+            EngineConfiguration.Create(profile, BypassRules.Empty, "test-user", "test-login", "192.0.2.53", "wrong"));
+        Assert.Equal(source, profile.SavedFile);
+        AssertEngineCanReadKey(profile, key);
+    }
+
+    [Theory]
+    [InlineData("auth-user-pass login.txt")]
+    [InlineData("<auth-user-pass>\nexample-user\nexample-password\n</auth-user-pass>")]
+    public void ImportedAuthenticationSourcesPromptForLogin(string authOption)
+    {
+        byte[] source = Encoding.UTF8.GetBytes(ProfileText.Replace("auth-user-pass", authOption));
+        var profile = OpenVpnProfile.Parse(source, _ => throw new InvalidOperationException("Do not read password files."));
+
+        Assert.True(profile.RequiresCredentials);
+        Assert.False(profile.RequiresPrivateKeyPassphrase);
+        Assert.DoesNotContain("example-password", EngineConfiguration.Create(profile, BypassRules.Empty, "manual-user", "manual-login", "192.0.2.53"));
+    }
+
+    private static void AssertEngineCanReadKey(OpenVpnProfile profile, RSA originalKey)
+    {
+        string config = EngineConfiguration.Create(profile, BypassRules.Empty, "test-user", "test-login", "192.0.2.53", "test-key-passphrase");
+        using var json = JsonDocument.Parse(config);
+        var endpoint = json.RootElement.GetProperty("endpoints")[0];
+        string unlockedPem = endpoint.GetProperty("tls").GetProperty("client_key")[0].GetString()!;
+        using var unlocked = RSA.Create();
+        unlocked.ImportFromPem(unlockedPem);
+
+        Assert.Equal(originalKey.ExportRSAPrivateKey(), unlocked.ExportRSAPrivateKey());
+        Assert.Equal("test-user", endpoint.GetProperty("username").GetString());
+        Assert.Equal("test-login", endpoint.GetProperty("password").GetString());
+        Assert.DoesNotContain("test-key-passphrase", config);
+    }
+
+    private static byte[] ProfileWithKey(string privateKey, string extraOptions = "") =>
+        Encoding.UTF8.GetBytes(ProfileText + $"\n{extraOptions}\n<cert>\n-----BEGIN CERTIFICATE-----\nExampleClient\n-----END CERTIFICATE-----\n</cert>\n<key>\n{privateKey}\n</key>\n");
 
     [Fact]
     public void CaFileIsEmbeddedForPortableExport()

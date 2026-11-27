@@ -9,7 +9,8 @@ public static class EngineConfiguration
     private const string LocalDns = "local-dns";
     private const string VpnDns = "company-dns";
 
-    public static string Create(OpenVpnProfile profile, BypassRules bypass, string username, string password, string localResolver)
+    public static string Create(OpenVpnProfile profile, BypassRules bypass, string username, string password, string localResolver,
+        string privateKeyPassphrase = "")
     {
         var endpoint = JsonNode.Parse(profile.Endpoint.GetRawText())!.AsObject();
         endpoint["domain_resolver"] = LocalDns;
@@ -17,6 +18,12 @@ public static class EngineConfiguration
         {
             endpoint["username"] = username;
             endpoint["password"] = password;
+        }
+        if (profile.RequiresPrivateKeyPassphrase)
+        {
+            var tls = endpoint["tls"]!.AsObject();
+            string encryptedKey = tls["client_key"]![0]!.GetValue<string>();
+            tls["client_key"] = new JsonArray(PrivateKeyUnlocker.Unlock(encryptedKey, privateKeyPassphrase));
         }
 
         var routeRules = new List<object>

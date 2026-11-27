@@ -128,6 +128,7 @@ public partial class MainWindow : Window
         refreshingProfiles = false;
         Username.Clear();
         Password.Clear();
+        KeyPassphrase.Clear();
         profile = null;
         if (SelectedProfile is { } entry)
         {
@@ -140,6 +141,7 @@ public partial class MainWindow : Window
         ProfileDetails.Visibility = SelectedProfile is null ? Visibility.Collapsed : Visibility.Visible;
         NoProfile.Visibility = SelectedProfile is null ? Visibility.Visible : Visibility.Collapsed;
         CredentialsPanel.Visibility = profile?.RequiresCredentials == true ? Visibility.Visible : Visibility.Collapsed;
+        PrivateKeyPanel.Visibility = profile?.RequiresPrivateKeyPassphrase == true ? Visibility.Visible : Visibility.Collapsed;
         ServerText.Text = profile is null ? "Profile unavailable" : profile.Server;
         RefreshConnection();
     }
@@ -168,12 +170,25 @@ public partial class MainWindow : Window
             ConnectionFeedback.Text = "Enter the username and password for this VPN profile.";
             return;
         }
+        if (profile.RequiresPrivateKeyPassphrase && KeyPassphrase.Password.Length == 0)
+        {
+            ConnectionFeedback.Text = "Enter the passphrase for this profile’s private key.";
+            KeyPassphrase.Focus();
+            return;
+        }
 
         string configuration;
         try
         {
             configuration = EngineConfiguration.Create(profile, settings.Bypass, Username.Text, Password.Password,
-                TunnelSession.FindLocalResolver());
+                TunnelSession.FindLocalResolver(), KeyPassphrase.Password);
+        }
+        catch (CryptographicException ex)
+        {
+            ConnectionFeedback.Text = ex.Message;
+            KeyPassphrase.Clear();
+            KeyPassphrase.Focus();
+            return;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Net.NetworkInformation.NetworkInformationException)
         {
@@ -182,6 +197,7 @@ public partial class MainWindow : Window
         }
 
         Password.Clear();
+        KeyPassphrase.Clear();
         await tunnel.StartAsync(configuration);
     }
 
@@ -216,23 +232,27 @@ public partial class MainWindow : Window
         };
         StatusDot.Fill = new SolidColorBrush(color);
         RailDot.Fill = tunnel.Status == TunnelStatus.Connected ? new SolidColorBrush(Color.FromRgb(125, 222, 196)) : StatusDot.Fill;
-        ConnectionDetail.Text = tunnel.Detail ?? (profile is null
-            ? "Import a profile to get started."
-            : File.Exists(TunnelSession.EnginePath)
-                ? "Ready when you are."
-                : "Install the sing-box engine to connect.");
+        bool engineAvailable = File.Exists(TunnelSession.EnginePath);
+        bool elevated = TunnelSession.IsElevated;
+        ConnectionDetail.Text = tunnel.Detail ?? ((profile, engineAvailable, elevated) switch
+        {
+            (null, _, _) => "Import a profile to get started.",
+            (_, false, _) => "Install the sing-box engine to connect.",
+            (_, _, false) => "Select Connect as admin to continue.",
+            _ => "Ready when you are."
+        });
         ConnectButton.IsEnabled = (profile is not null || tunnel.Active) && tunnel.Status != TunnelStatus.Disconnecting;
         ConnectButton.Content = tunnel.Status switch
         {
             TunnelStatus.Disconnecting => "Disconnecting…",
             TunnelStatus.Connecting => "Cancel",
             TunnelStatus.Connected or TunnelStatus.Reconnecting => "Disconnect",
-            _ when profile is not null && File.Exists(TunnelSession.EnginePath) && !TunnelSession.IsElevated => "Connect as admin",
+            _ when profile is not null && engineAvailable && !elevated => "Connect as admin",
             _ => "Connect"
         };
         ImportButton.IsEnabled = !tunnel.Active && storeAvailable;
         ProfilePicker.IsEnabled = !tunnel.Active && storeAvailable;
-        CredentialsPanel.IsEnabled = !tunnel.Active;
+        CredentialsPanel.IsEnabled = PrivateKeyPanel.IsEnabled = elevated && !tunnel.Active;
         RemoveProfileButton.IsEnabled = !tunnel.Active && storeAvailable;
     }
 

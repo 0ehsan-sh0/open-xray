@@ -23,12 +23,15 @@ public sealed class OpenVpnProfile
         "inactive", "tun-mtu-extra", "sndbuf", "rcvbuf", "fast-io", "float", "windows-driver", "disable-dco"
     };
 
-    private OpenVpnProfile(byte[] savedFile, string server, bool requiresCredentials, JsonElement endpoint)
-        => (SavedFile, Server, RequiresCredentials, Endpoint) = (savedFile, server, requiresCredentials, endpoint);
+    private OpenVpnProfile(byte[] savedFile, string server, bool requiresCredentials, bool requiresPrivateKeyPassphrase,
+        JsonElement endpoint)
+        => (SavedFile, Server, RequiresCredentials, RequiresPrivateKeyPassphrase, Endpoint) =
+            (savedFile, server, requiresCredentials, requiresPrivateKeyPassphrase, endpoint);
 
     public byte[] SavedFile { get; }
     public string Server { get; }
     public bool RequiresCredentials { get; }
+    public bool RequiresPrivateKeyPassphrase { get; }
     public JsonElement Endpoint { get; }
 
     public static OpenVpnProfile Parse(byte[] bytes, Func<string, string>? readMaterial = null)
@@ -51,7 +54,7 @@ public sealed class OpenVpnProfile
             if (line.StartsWith('<'))
             {
                 var name = line.Trim('<', '>').ToLowerInvariant();
-                if (!Materials.ContainsKey(name))
+                if (!Materials.ContainsKey(name) && name != "auth-user-pass")
                     throw new FormatException($"The <{name}> block is unsupported.");
 
                 int start = ++index;
@@ -59,7 +62,10 @@ public sealed class OpenVpnProfile
                     index++;
                 if (index == lines.Length)
                     throw new FormatException($"The <{name}> block is missing its closing tag.");
-                AddMaterial(materials, name, string.Join('\n', lines[start..index]).Trim());
+                if (name == "auth-user-pass")
+                    directives.Add(["auth-user-pass"]);
+                else
+                    AddMaterial(materials, name, string.Join('\n', lines[start..index]).Trim());
                 continue;
             }
 
@@ -129,9 +135,11 @@ public sealed class OpenVpnProfile
                     break;
                 case "remote-random": endpoint["remote_random"] = true; break;
                 case "auth-user-pass":
-                    if (words.Length > 1)
-                        throw new FormatException("Profiles with a username/password file are unsupported. Ask for a profile that prompts for credentials.");
+                    if (words.Length > 2) throw Invalid(option);
                     asksForCredentials = true;
+                    break;
+                case "askpass":
+                    if (words.Length > 2) throw Invalid(option);
                     break;
                 case "remote-cert-tls":
                     if (Value() != "server")
@@ -246,7 +254,9 @@ public sealed class OpenVpnProfile
 
         string host = servers[0].server;
         string displayHost = host.Contains(':') ? $"[{host}]" : host;
-        return new OpenVpnProfile(bytes, $"{displayHost}:{servers[0].server_port}", asksForCredentials,
+        bool asksForPrivateKeyPassphrase = materials.TryGetValue("key", out string? clientKey) &&
+            PrivateKeyUnlocker.IsEncrypted(clientKey);
+        return new OpenVpnProfile(bytes, $"{displayHost}:{servers[0].server_port}", asksForCredentials, asksForPrivateKeyPassphrase,
             JsonSerializer.SerializeToElement(endpoint));
 
         void Attach(string name, string field)
@@ -281,11 +291,8 @@ public sealed class OpenVpnProfile
 
     private static void AddMaterial(Dictionary<string, string> materials, string name, string value)
     {
-        if (name == "key" && (value.Contains("-----BEGIN ENCRYPTED PRIVATE KEY-----", StringComparison.Ordinal) ||
-                             value.Contains("Proc-Type: 4,ENCRYPTED", StringComparison.OrdinalIgnoreCase)))
-            throw new FormatException("This app requires a profile with a private key that does not require a separate passphrase.");
         bool expectedHeader = name == "key"
-            ? Regex.IsMatch(value, @"^-----BEGIN (?:RSA |EC )?PRIVATE KEY-----", RegexOptions.Multiline)
+            ? Regex.IsMatch(value, @"^-----BEGIN (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----", RegexOptions.Multiline)
             : value.Split('\n').Any(line => line.TrimEnd('\r') == $"-----BEGIN {Materials[name]}-----");
         if (!expectedHeader || !materials.TryAdd(name, value))
             throw new FormatException($"The {name} section is invalid or duplicated.");
