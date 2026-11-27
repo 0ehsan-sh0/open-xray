@@ -47,6 +47,10 @@ jobs:
         shell: pwsh
         run: dotnet test OpenXray.slnx -c Release
 
+      - name: Verify Windows endpoint route installation and cleanup
+        shell: pwsh
+        run: dotnet run --project tests/OpenXray.Windows.RouteSmoke -c Release
+
       - name: Build MSI
         shell: pwsh
         env:

@@ -20,6 +20,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
     private const int ProgressIntervalSeconds = 15;
     private Process? process;
     private SafeFileHandle? job;
+    private EndpointRoutes? endpointRoutes;
     private CancellationTokenSource? deadline;
     private string? failure;
     private bool tcpProbeStarted;
@@ -71,6 +72,9 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
         bool observing = false;
         try
         {
+            endpointRoutes = new EndpointRoutes(message => log.Add("Routing", message));
+            foreach (var address in protectedEndpoints)
+                endpointRoutes.Protect(address);
             engine.Start();
             process = engine;
             SetStatus(TunnelStatus.Connecting, "Waiting for the OpenVPN handshake.");
@@ -97,6 +101,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
             }
             else
             {
+                ReleaseEndpointRoutes();
                 engine.Dispose();
                 if (!Active && Status != TunnelStatus.Failed)
                     SetStatus(TunnelStatus.Failed, "The VPN engine could not start. Check that sing-box is installed.");
@@ -119,6 +124,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
         StopDeadline();
         job?.Dispose();
         job = null;
+        ReleaseEndpointRoutes();
     }
 
     private void QueueLog(Process engine, string? line, IReadOnlyList<string> secrets, IPAddress[] protectedEndpoints)
@@ -196,34 +202,12 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
 
     private void LogEndpointRoutes(IPAddress[] addresses)
     {
-        try
+        foreach (var address in addresses.Take(8))
         {
-            var interfaces = NetworkInterface.GetAllNetworkInterfaces();
-            foreach (var address in addresses.Take(8))
-            {
-                try
-                {
-                    // An unbound datagram socket selects the system route without sending a packet.
-                    using var socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-                    socket.Connect(address, 443);
-                    var source = ((IPEndPoint)socket.LocalEndPoint!).Address;
-                    var adapter = interfaces.FirstOrDefault(nic => nic.GetIPProperties().UnicastAddresses
-                        .Any(unicast => unicast.Address.Equals(source)));
-                    log.Add("Routing", adapter is null
-                        ? $"Windows selected source address {source} for VPN endpoint {address} after route installation."
-                        : $"Windows selected {adapter.Name} as the source adapter for VPN endpoint {address} after route installation.");
-                    if (string.Equals(adapter?.Name, "OpenXray", StringComparison.OrdinalIgnoreCase))
-                        log.Add("Routing", $"Warning. VPN endpoint {address} still routes into the tunnel.");
-                }
-                catch (SocketException ex)
-                {
-                    log.Add("Routing", $"Route check for VPN endpoint {address} returned {ex.SocketErrorCode}.");
-                }
-            }
-        }
-        catch (NetworkInformationException)
-        {
-            log.Add("Routing", "Windows could not report the adapters for the VPN endpoint route check.");
+            var (error, index, prefixLength) = EndpointRoutes.Inspect(address);
+            log.Add("Routing", error == 0
+                ? $"After tunnel startup, Windows selected a /{prefixLength} route on interface {index} for VPN endpoint {address}."
+                : $"Could not verify the Windows route for VPN endpoint {address} after startup (error {error}).");
         }
     }
 
@@ -259,6 +243,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
         StopDeadline();
         job?.Dispose();
         job = null;
+        ReleaseEndpointRoutes();
         process = null;
         engine.Dispose();
         SetStatus(Status == TunnelStatus.Disconnecting ? TunnelStatus.Disconnected : TunnelStatus.Failed,
@@ -299,6 +284,12 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
         deadline?.Cancel();
         deadline?.Dispose();
         deadline = null;
+    }
+
+    private void ReleaseEndpointRoutes()
+    {
+        endpointRoutes?.Dispose();
+        endpointRoutes = null;
     }
 
     private void StopProcess(Process engine)

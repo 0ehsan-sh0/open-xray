@@ -33,7 +33,7 @@ On Windows 10 or 11 (x64), download the MSI from this repository's **Releases** 
 
 ## Diagnose a connection
 
-When a connection fails, open **Logs** in the sidebar. It shows endpoint DNS resolution, the Windows adapter selected after tunnel routes are installed, engine retries, and transport, TLS or authentication failures. When a TCP dial times out, Open Xray makes one independent TCP check of that VPN endpoint during the retry. That check opens a socket without sending credentials. Use **Copy logs** or **Save logs** to share a diagnostic snapshot. Logs stay in memory until exported and can include VPN endpoint and local network details.
+When a connection fails, open **Logs** in the sidebar. It shows endpoint DNS resolution, the dedicated Windows host routes Open Xray installs for the VPN endpoints before starting the tunnel, the routes Windows selects after startup, and transport, TLS or authentication failures. Open Xray removes the host routes it created when the session ends. When a TCP dial times out, Open Xray makes one independent TCP check of that VPN endpoint during the retry. That check opens a socket without sending credentials. Use **Copy logs** or **Save logs** to share a diagnostic snapshot. Logs stay in memory until exported and can include VPN endpoint and local network details.
 
 ## Build and verify
 
@@ -45,7 +45,7 @@ dotnet test OpenXray.slnx -c Release --no-build
 To build a local x64 MSI and SHA-256 checksum using WiX, run:
 
 ```powershell
-.\installer\Build-Installer.ps1 -Version 0.1.5
+.\installer\Build-Installer.ps1 -Version 0.1.6
 ```
 
 GitHub Actions builds and tests the MSI on pushes to `main` and pull requests. Pushing a new tag in the form `vMAJOR.MINOR.PATCH` creates a GitHub release with the tested MSI and its checksum. The installer bundles the unmodified [sing-box 1.14.4 release](https://github.com/SagerNet/sing-box/releases/tag/v1.14.4). [Corresponding source](https://github.com/SagerNet/sing-box/tree/c005f35300ce76427dc285481ec5695f5b179cd2).
