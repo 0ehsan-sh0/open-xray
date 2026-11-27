@@ -54,20 +54,26 @@ public partial class MainWindow : Window
     private void ImportClicked(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Title = "Import an OpenVPN profile", Filter = "OpenVPN profiles (*.ovpn)|*.ovpn" };
-        if (dialog.ShowDialog(this) != true) return;
+        if (dialog.ShowDialog(this) == true)
+            ImportProfile(dialog.FileName);
+    }
+
+    private void ImportProfile(string filePath)
+    {
         try
         {
-            if (new FileInfo(dialog.FileName).Length > 2_000_000)
-                throw new FormatException("Choose an .ovpn profile under 2 MB.");
-
-            var imported = OpenVpnProfile.Parse(File.ReadAllBytes(dialog.FileName),
-                reference => ProfileStore.ReadMaterial(dialog.FileName, reference));
-            var existing = settings.Profiles.FirstOrDefault(item => item.File.AsSpan().SequenceEqual(imported.SavedFile));
-            var entry = existing ?? new SavedProfile(Guid.NewGuid(), Path.GetFileNameWithoutExtension(dialog.FileName), imported.SavedFile);
-            var updated = existing is null ? settings.Profiles.Append(entry).ToArray() : settings.Profiles;
+            string sourcePath = Path.GetFullPath(filePath);
+            var imported = ProfileStore.ReadProfileFile(sourcePath);
+            var existing = settings.Profiles.FirstOrDefault(item => string.Equals(item.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase))
+                ?? settings.Profiles.FirstOrDefault(item => item.LegacyFile.AsSpan().SequenceEqual(imported.SavedFile));
+            var entry = new SavedProfile(existing?.Id ?? Guid.NewGuid(), Path.GetFileNameWithoutExtension(sourcePath),
+                sourcePath, existing?.Username ?? "");
+            var updated = existing is null ? settings.Profiles.Append(entry).ToArray()
+                : settings.Profiles.Select(item => item.Id == entry.Id ? entry : item).ToArray();
             if (!TrySave(settings with { Profiles = updated, Selected = entry.Id }, ConnectionFeedback)) return;
             RefreshProfiles();
-            ConnectionFeedback.Text = existing is null ? "Profile saved on this PC." : "This profile is already saved.";
+            if (profile is not null)
+                ConnectionFeedback.Text = "Profile linked. Keep the original .ovpn file available.";
         }
         catch (Exception ex) when (IsStoreError(ex) || ex is FormatException or ArgumentException)
         {
@@ -78,6 +84,14 @@ public partial class MainWindow : Window
     private void ExportClicked(object sender, RoutedEventArgs e)
     {
         if (SelectedProfile is not { } entry) return;
+        byte[] bytes;
+        try { bytes = ProfileStore.ReadProfile(entry).SavedFile; }
+        catch (Exception ex) when (IsProfileReadError(ex))
+        {
+            ConnectionFeedback.Text = "Open the original .ovpn file again before exporting it.";
+            return;
+        }
+
         var dialog = new SaveFileDialog
         {
             Title = "Save an OpenVPN profile",
@@ -89,7 +103,7 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true) return;
         try
         {
-            File.WriteAllBytes(dialog.FileName, entry.File);
+            File.WriteAllBytes(dialog.FileName, bytes);
             ConnectionFeedback.Text = "The .ovpn file was saved.";
         }
         catch (Exception ex) when (IsStoreError(ex))
@@ -101,7 +115,7 @@ public partial class MainWindow : Window
     private void RemoveProfileClicked(object sender, RoutedEventArgs e)
     {
         if (SelectedProfile is not { } entry || tunnel.Active) return;
-        if (MessageBox.Show(this, $"Remove the saved copy of {entry.Name}?", "Remove VPN profile",
+        if (MessageBox.Show(this, $"Remove {entry.Name} from Open Xray?", "Remove VPN profile",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;
 
@@ -124,22 +138,39 @@ public partial class MainWindow : Window
     {
         refreshingProfiles = true;
         ProfilePicker.ItemsSource = settings.Profiles;
-        ProfilePicker.SelectedItem = SelectedProfile;
+        var entry = SelectedProfile;
+        ProfilePicker.SelectedItem = entry;
         refreshingProfiles = false;
-        Username.Clear();
+        Username.Text = entry?.Username ?? "";
         Password.Clear();
         KeyPassphrase.Clear();
         profile = null;
-        if (SelectedProfile is { } entry)
+        if (entry is not null && LoadProfile(entry) && entry.LegacyFile is not null)
+            ConnectionFeedback.Text = "Import the original .ovpn to replace this older cached copy with a file link.";
+
+        ProfileDetails.Visibility = entry is null ? Visibility.Collapsed : Visibility.Visible;
+        NoProfile.Visibility = entry is null ? Visibility.Visible : Visibility.Collapsed;
+        RefreshProfileDetails();
+    }
+
+    private bool LoadProfile(SavedProfile entry)
+    {
+        try
         {
-            try { profile = OpenVpnProfile.Parse(entry.File); }
-            catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
-            {
-                ConnectionFeedback.Text = "This saved profile could not be read. Import a valid .ovpn file.";
-            }
+            profile = ProfileStore.ReadProfile(entry);
+            return true;
         }
-        ProfileDetails.Visibility = SelectedProfile is null ? Visibility.Collapsed : Visibility.Visible;
-        NoProfile.Visibility = SelectedProfile is null ? Visibility.Visible : Visibility.Collapsed;
+        catch (Exception ex) when (IsProfileReadError(ex))
+        {
+            profile = null;
+            ConnectionFeedback.Text = ex is FormatException ? ex.Message
+                : "The profile or one of its certificate files is unavailable. Open the original .ovpn again.";
+            return false;
+        }
+    }
+
+    private void RefreshProfileDetails()
+    {
         CredentialsPanel.Visibility = profile?.RequiresCredentials == true ? Visibility.Visible : Visibility.Collapsed;
         PrivateKeyPanel.Visibility = profile?.RequiresPrivateKeyPassphrase == true ? Visibility.Visible : Visibility.Collapsed;
         ServerText.Text = profile is null ? "Profile unavailable" : profile.Server;
@@ -153,8 +184,11 @@ public partial class MainWindow : Window
             tunnel.Stop();
             return;
         }
-        if (profile is null) return;
+        if (SelectedProfile is not { } entry) return;
         ConnectionFeedback.Text = "";
+        bool profileAvailable = LoadProfile(entry);
+        RefreshProfileDetails();
+        if (!profileAvailable || profile is null) return;
         if (!File.Exists(TunnelSession.EnginePath))
         {
             ConnectionFeedback.Text = "Install sing-box with Install-Engine.ps1, then try again.";
@@ -170,6 +204,8 @@ public partial class MainWindow : Window
             ConnectionFeedback.Text = "Enter the username and password for this VPN profile.";
             return;
         }
+        if (profile.RequiresCredentials)
+            RememberUsername(entry, Username.Text);
         if (profile.RequiresPrivateKeyPassphrase && KeyPassphrase.Password.Length == 0)
         {
             ConnectionFeedback.Text = "Enter the passphrase for this profile’s private key.";
@@ -199,6 +235,13 @@ public partial class MainWindow : Window
         Password.Clear();
         KeyPassphrase.Clear();
         await tunnel.StartAsync(configuration);
+    }
+
+    private void RememberUsername(SavedProfile entry, string username)
+    {
+        if (entry.Username == username) return;
+        var updated = settings.Profiles.Select(item => item.Id == entry.Id ? item with { Username = username } : item).ToArray();
+        TrySave(settings with { Profiles = updated }, ConnectionFeedback);
     }
 
     private void RestartAsAdministrator()
@@ -236,12 +279,12 @@ public partial class MainWindow : Window
         bool elevated = TunnelSession.IsElevated;
         ConnectionDetail.Text = tunnel.Detail ?? ((profile, engineAvailable, elevated) switch
         {
-            (null, _, _) => "Import a profile to get started.",
+            (null, _, _) => SelectedProfile is null ? "Import a profile to get started." : "Open the original .ovpn to restore this profile.",
             (_, false, _) => "Install the sing-box engine to connect.",
             (_, _, false) => "Select Connect as admin to continue.",
             _ => "Ready when you are."
         });
-        ConnectButton.IsEnabled = (profile is not null || tunnel.Active) && tunnel.Status != TunnelStatus.Disconnecting;
+        ConnectButton.IsEnabled = (SelectedProfile is not null || tunnel.Active) && tunnel.Status != TunnelStatus.Disconnecting;
         ConnectButton.Content = tunnel.Status switch
         {
             TunnelStatus.Disconnecting => "Disconnecting…",
@@ -385,6 +428,8 @@ public partial class MainWindow : Window
 
     private static bool IsStoreError(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException
         or CryptographicException or JsonException;
+
+    private static bool IsProfileReadError(Exception ex) => IsStoreError(ex) || ex is FormatException or ArgumentException;
 
     protected override void OnClosed(EventArgs e)
     {

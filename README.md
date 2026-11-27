@@ -24,7 +24,8 @@ On Windows 10 or 11 (x64), download the MSI from this repository's **Releases** 
 
 ## Profiles and routes
 
-- Imported profiles and rules are kept in a store encrypted for your Windows account at `%LOCALAPPDATA%\OpenXray\profiles.dat`. **Save .ovpn as…** exports a regular OpenVPN file and preserves private-key encryption. The app does not save credentials entered at connection time.
+- Open Xray links to the original `.ovpn` file and remembers the VPN username for each profile. File links, usernames, and routing rules are encrypted for your Windows account at `%LOCALAPPDATA%\OpenXray\profiles.dat`. Enter the VPN password and private-key passphrase for each connection.
+- Keep the original profile and its certificate files available. **Save .ovpn as…** exports a copy and preserves its private-key encryption. Reimport an older profile from its original `.ovpn` file to replace the app’s cached copy with a file link. If the original is unavailable, export the cached copy first.
 - Unmatched traffic uses the VPN. IP rules accept IPv4 and IPv6 addresses or CIDR ranges. `example.com` matches one hostname and `*.example.com` matches its subdomains. Application rules accept an executable name or the full path to a specific `.exe`.
 - Rules apply to every profile. Reconnect after editing rules to apply them to the active tunnel.
 - Hostname detection uses DNS responses and supported traffic such as HTTP and TLS. Applications that hide the hostname from the system may need an IP or executable rule. Ordinary queries use the DNS settings pushed by the server. Matching domain rules use the normal network resolver.
@@ -40,7 +41,7 @@ dotnet test OpenXray.slnx -c Release --no-build
 To build a local x64 MSI and SHA-256 checksum using WiX, run:
 
 ```powershell
-.\installer\Build-Installer.ps1 -Version 0.1.0
+.\installer\Build-Installer.ps1 -Version 0.1.2
 ```
 
 GitHub Actions builds and tests the MSI on pushes to `main` and pull requests. Pushing a new tag in the form `vMAJOR.MINOR.PATCH` creates a GitHub release with the tested MSI and its checksum. The installer bundles the unmodified [sing-box 1.14.4 release](https://github.com/SagerNet/sing-box/releases/tag/v1.14.4). [Corresponding source](https://github.com/SagerNet/sing-box/tree/c005f35300ce76427dc285481ec5695f5b179cd2).

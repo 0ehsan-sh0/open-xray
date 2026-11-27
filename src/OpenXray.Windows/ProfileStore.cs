@@ -1,11 +1,17 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using OpenXray.Core;
 
 namespace OpenXray.Windows;
 
-internal sealed record SavedProfile(Guid Id, string Name, byte[] File)
+internal sealed record SavedProfile(
+    Guid Id,
+    string Name,
+    string? SourcePath = null,
+    string Username = "",
+    [property: JsonPropertyName("File"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? LegacyFile = null)
 {
     public override string ToString() => Name;
 }
@@ -38,7 +44,7 @@ internal sealed class ProfileStore
 
     internal void Save(SavedSettings settings)
     {
-        Directory.CreateDirectory(AppFolder);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         byte[] plaintext = JsonSerializer.SerializeToUtf8Bytes(settings);
         string temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try
@@ -54,7 +60,19 @@ internal sealed class ProfileStore
         }
     }
 
-    internal static string ReadMaterial(string profilePath, string reference)
+    internal static OpenVpnProfile ReadProfile(SavedProfile entry) =>
+        entry.SourcePath is { } source ? ReadProfileFile(source)
+        : entry.LegacyFile is { } legacy ? OpenVpnProfile.Parse(legacy)
+        : throw new InvalidDataException("The saved profile does not have a source file.");
+
+    internal static OpenVpnProfile ReadProfileFile(string filePath)
+    {
+        if (new FileInfo(filePath).Length > 2_000_000)
+            throw new FormatException("Choose an .ovpn profile under 2 MB.");
+        return OpenVpnProfile.Parse(File.ReadAllBytes(filePath), reference => ReadMaterial(filePath, reference));
+    }
+
+    private static string ReadMaterial(string profilePath, string reference)
     {
         string folder = Path.GetDirectoryName(profilePath)!;
         string dependency = Path.GetFullPath(reference, folder);
