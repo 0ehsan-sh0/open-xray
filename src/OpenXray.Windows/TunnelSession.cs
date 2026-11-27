@@ -8,13 +8,16 @@ using System.Security.Principal;
 using System.Text;
 using System.Windows.Threading;
 using Microsoft.Win32.SafeHandles;
+using OpenXray.Core;
 
 namespace OpenXray.Windows;
 
 internal enum TunnelStatus { Disconnected, Connecting, Connected, Reconnecting, Disconnecting, Failed }
 
-internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
+internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : IDisposable
 {
+    private const int HandshakeTimeoutSeconds = 90;
+    private const int ProgressIntervalSeconds = 15;
     private Process? process;
     private SafeFileHandle? job;
     private CancellationTokenSource? deadline;
@@ -43,7 +46,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
     internal string? Detail { get; private set; }
     internal event Action? Changed;
 
-    internal async Task StartAsync(string configuration)
+    internal async Task StartAsync(string configuration, IReadOnlyList<string> secrets)
     {
         if (Active) return;
 
@@ -60,28 +63,35 @@ internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
             },
             EnableRaisingEvents = true
         };
-        engine.OutputDataReceived += (_, e) => QueueLog(engine, e.Data);
-        engine.ErrorDataReceived += (_, e) => QueueLog(engine, e.Data);
+        engine.OutputDataReceived += (_, e) => QueueLog(engine, e.Data, secrets);
+        engine.ErrorDataReceived += (_, e) => QueueLog(engine, e.Data, secrets);
 
+        bool observing = false;
         try
         {
             engine.Start();
             process = engine;
-            _ = ObserveExitAsync(engine);
+            SetStatus(TunnelStatus.Connecting, "Waiting for the OpenVPN handshake.");
+            log.Add("Engine", $"Process started (PID {engine.Id}). Waiting up to {HandshakeTimeoutSeconds} seconds for the VPN handshake.");
             job = ProcessJob.Track(engine);
             engine.BeginOutputReadLine();
             engine.BeginErrorReadLine();
-            SetStatus(TunnelStatus.Connecting, "Waiting for the OpenVPN handshake.");
             BeginDeadline(engine);
+            _ = ObserveExitAsync(engine);
+            observing = true;
             await engine.StandardInput.WriteAsync(configuration);
             engine.StandardInput.Close();
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or Win32Exception)
         {
+            string code = exception is Win32Exception windows ? $" (Windows error {windows.NativeErrorCode})" : "";
+            log.Add("Engine", $"Could not start the process or deliver its settings: {exception.GetType().Name}{code}.");
             if (process == engine)
             {
                 failure ??= "The VPN engine could not start or read the connection settings.";
                 StopProcess(engine);
+                if (!observing)
+                    _ = ObserveExitAsync(engine);
             }
             else
             {
@@ -97,6 +107,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
         if (process is not { } engine || Status == TunnelStatus.Disconnecting)
             return;
         failure = null;
+        log.Add("Connection", Status == TunnelStatus.Connecting ? "Connection cancelled." : "Disconnect requested.");
         SetStatus(TunnelStatus.Disconnecting, "Removing the VPN tunnel.");
         StopProcess(engine);
     }
@@ -108,46 +119,32 @@ internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
         job = null;
     }
 
-    private void QueueLog(Process engine, string? line)
+    private void QueueLog(Process engine, string? line, IReadOnlyList<string> secrets)
     {
-        if (line is null) return;
-        string? error = line switch
-        {
-            _ when line.Contains("AUTH_FAILED", StringComparison.OrdinalIgnoreCase) ||
-                   line.Contains("authentication failed", StringComparison.OrdinalIgnoreCase)
-                => "The VPN server rejected the sign-in. Check your username and password.",
-            _ when line.Contains("certificate", StringComparison.OrdinalIgnoreCase) &&
-                   (line.Contains("error", StringComparison.OrdinalIgnoreCase) || line.Contains("fatal", StringComparison.OrdinalIgnoreCase))
-                => "The engine could not load or verify a certificate. Check the .ovpn profile with your VPN administrator.",
-            _ when line.Contains("FATAL", StringComparison.OrdinalIgnoreCase)
-                => "The VPN engine rejected the profile or could not create the Windows tunnel.",
-            _ => null
-        };
-        bool vpnLog = line.Contains($"openvpn-client[{Core.EngineConfiguration.VpnTag}]", StringComparison.Ordinal);
-        bool ready = vpnLog && (line.Contains("tunnel established to ", StringComparison.Ordinal) ||
-                                line.Contains("tunnel re-established to ", StringComparison.Ordinal));
-        bool terminated = vpnLog && line.Contains("client terminated", StringComparison.Ordinal);
-        bool restarting = vpnLog && !ready && (terminated ||
-            (line.Contains("WARN", StringComparison.Ordinal) &&
-             !line.Contains("ignored pushed options", StringComparison.Ordinal)));
-        if (error is null && !ready && !restarting) return;
+        if (line is null || VpnEngineEvent.Parse(line, secrets) is not { } report) return;
 
         _ = dispatcher.InvokeAsync(() =>
         {
-            if (process != engine || Status == TunnelStatus.Disconnecting) return;
-            if (error is not null) failure = error;
-            if (ready)
+            if (process != engine) return;
+            log.Add("Engine", report.Log);
+            if (Status == TunnelStatus.Disconnecting) return;
+            if (report.Failure is not null) failure = report.Failure;
+            if (report.IsConnected)
             {
                 failure = null;
                 StopDeadline();
                 SetStatus(TunnelStatus.Connected, "Non-matching traffic uses the company VPN.");
             }
-            else if (Status == TunnelStatus.Connected && restarting)
+            else if (Status == TunnelStatus.Connected && report.IsRetrying)
             {
-                SetStatus(TunnelStatus.Reconnecting, "Waiting for the VPN tunnel to recover.");
+                SetStatus(TunnelStatus.Reconnecting, failure ?? "Waiting for the VPN tunnel to recover.");
                 BeginDeadline(engine);
             }
-            if (terminated)
+            else if (report.Failure is not null && Status is TunnelStatus.Connecting or TunnelStatus.Reconnecting)
+            {
+                SetStatus(Status, $"{report.Failure} See Logs for details.");
+            }
+            if (report.IsTerminal)
             {
                 failure ??= "The VPN server ended the session.";
                 StopProcess(engine);
@@ -159,13 +156,14 @@ internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
     {
         await engine.WaitForExitAsync();
         if (process != engine) return;
+        log.Add("Engine", $"Process exited with code {engine.ExitCode}.");
         StopDeadline();
         job?.Dispose();
         job = null;
         process = null;
         engine.Dispose();
         SetStatus(Status == TunnelStatus.Disconnecting ? TunnelStatus.Disconnected : TunnelStatus.Failed,
-            Status == TunnelStatus.Disconnecting ? null : failure ?? "The VPN engine stopped before the tunnel could continue.");
+            Status == TunnelStatus.Disconnecting ? null : (failure ?? "The VPN engine stopped before the tunnel could continue.") + " See Logs for details.");
     }
 
     private void SetStatus(TunnelStatus status, string? detail)
@@ -184,10 +182,16 @@ internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
 
     private async Task WaitForHandshakeAsync(Process engine, CancellationToken token)
     {
-        try { await Task.Delay(TimeSpan.FromSeconds(90), token); }
-        catch (OperationCanceledException) { return; }
-        if (process != engine) return;
-        failure ??= "The VPN handshake timed out. Check the server address and network connection.";
+        for (var elapsed = ProgressIntervalSeconds; elapsed <= HandshakeTimeoutSeconds; elapsed += ProgressIntervalSeconds)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(ProgressIntervalSeconds), token); }
+            catch (OperationCanceledException) { return; }
+            if (process != engine || token.IsCancellationRequested) return;
+            if (elapsed < HandshakeTimeoutSeconds)
+                log.Add("Connection", $"Still waiting for the VPN handshake after {elapsed} seconds.");
+        }
+        log.Add("Connection", $"The attempt reached the {HandshakeTimeoutSeconds}-second limit. {failure ?? "The tunnel was never established."}");
+        failure ??= "The VPN handshake timed out.";
         StopProcess(engine);
     }
 
@@ -213,7 +217,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
         }
     }
 
-    internal static string FindLocalResolver()
+    internal string FindLocalResolver()
     {
         IPAddress? source = null;
         try
@@ -222,15 +226,30 @@ internal sealed class TunnelSession(Dispatcher dispatcher) : IDisposable
             route.Connect(IPAddress.Parse("1.1.1.1"), 53);
             source = (route.LocalEndPoint as IPEndPoint)?.Address;
         }
-        catch (SocketException) { }
+        catch (SocketException ex)
+        {
+            log.Add("Network", $"IPv4 default route detection returned {ex.SocketErrorCode}.");
+        }
 
         var interfaces = NetworkInterface.GetAllNetworkInterfaces()
             .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up && adapter.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-            .Select(adapter => adapter.GetIPProperties())
-            .OrderByDescending(properties => properties.UnicastAddresses.Any(address => address.Address.Equals(source)));
+            .Select(adapter => (adapter.Name, adapter.NetworkInterfaceType, Properties: adapter.GetIPProperties()))
+            .OrderByDescending(adapter => adapter.Properties.UnicastAddresses.Any(address => address.Address.Equals(source)))
+            .ToArray();
+        log.Add("Network", $"Windows reports {interfaces.Length} active non-loopback network adapters.");
+        foreach (var adapter in interfaces.Take(8))
+        {
+            string families = string.Join(", ", adapter.Properties.UnicastAddresses.Select(address => address.Address.AddressFamily)
+                .Distinct().Select(family => family == AddressFamily.InterNetwork ? "IPv4" : "IPv6"));
+            bool defaultPath = adapter.Properties.UnicastAddresses.Any(address => address.Address.Equals(source));
+            log.Add("Network", $"{adapter.Name} ({adapter.NetworkInterfaceType}); addresses: {families}; " +
+                $"gateways: {adapter.Properties.GatewayAddresses.Count}; selected IPv4 route: {(defaultPath ? "yes" : "no")}.");
+        }
 
-        return interfaces.SelectMany(properties => properties.DnsAddresses)
+        string? resolver = interfaces.SelectMany(adapter => adapter.Properties.DnsAddresses)
             .FirstOrDefault(address => address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address))
-            ?.ToString() ?? "1.1.1.1";
+            ?.ToString();
+        log.Add("Network", resolver is null ? "Using the fallback DNS resolver 1.1.1.1." : $"Selected local DNS resolver {resolver}.");
+        return resolver ?? "1.1.1.1";
     }
 }

@@ -31,6 +31,10 @@ On Windows 10 or 11 (x64), download the MSI from this repository's **Releases** 
 - Hostname detection uses DNS responses and supported traffic such as HTTP and TLS. Applications that hide the hostname from the system may need an IP or executable rule. Ordinary queries use the DNS settings pushed by the server. Matching domain rules use the normal network resolver.
 - The profile importer supports TUN profiles with TCP or UDP, CA and client certificates, common TLS control channel keys, username/password authentication, and encrypted PKCS#8 and legacy OpenSSL PEM private keys. Open Xray prompts for credentials when a profile specifies a password file. OpenVPN Connect-specific sign-in, browser SSO, scripts, and TAP profiles are outside this release.
 
+## Diagnose a connection
+
+When a connection fails, open **Logs** in the sidebar. It shows the endpoint transport, Windows adapters and DNS selection, engine startup, retries, and TLS or authentication failures. Use **Copy logs** or **Save logs** to share a diagnostic snapshot. Logs stay in memory until exported and can include VPN endpoint and local network details.
+
 ## Build and verify
 
 ```powershell
@@ -41,7 +45,7 @@ dotnet test OpenXray.slnx -c Release --no-build
 To build a local x64 MSI and SHA-256 checksum using WiX, run:
 
 ```powershell
-.\installer\Build-Installer.ps1 -Version 0.1.2
+.\installer\Build-Installer.ps1 -Version 0.1.3
 ```
 
 GitHub Actions builds and tests the MSI on pushes to `main` and pull requests. Pushing a new tag in the form `vMAJOR.MINOR.PATCH` creates a GitHub release with the tested MSI and its checksum. The installer bundles the unmodified [sing-box 1.14.4 release](https://github.com/SagerNet/sing-box/releases/tag/v1.14.4). [Corresponding source](https://github.com/SagerNet/sing-box/tree/c005f35300ce76427dc285481ec5695f5b179cd2).

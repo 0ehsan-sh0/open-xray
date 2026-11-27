@@ -54,7 +54,7 @@ public static class EngineConfiguration
         }
         return JsonSerializer.Serialize(new
         {
-            log = new { level = "info" },
+            log = new { level = "debug" },
             dns = new
             {
                 servers = new object[]

@@ -16,6 +16,7 @@ namespace OpenXray.Windows;
 public partial class MainWindow : Window
 {
     private readonly ProfileStore store = new();
+    private readonly ConnectionLog connectionLog = new();
     private readonly TunnelSession tunnel;
     private SavedSettings settings = SavedSettings.Empty;
     private OpenVpnProfile? profile;
@@ -25,8 +26,11 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
-        tunnel = new TunnelSession(Dispatcher);
+        tunnel = new TunnelSession(Dispatcher, connectionLog);
         InitializeComponent();
+        LogList.ItemsSource = connectionLog.Entries;
+        connectionLog.Entries.CollectionChanged += (_, _) => RefreshLogPage();
+        RefreshLogPage();
         tunnel.Changed += RefreshConnection;
         try
         {
@@ -45,10 +49,11 @@ public partial class MainWindow : Window
 
     private void NavigationChanged(object sender, RoutedEventArgs e)
     {
-        if (ConnectionPage is null || RulesPage is null) return;
-        bool showRules = sender == RulesNav;
-        ConnectionPage.Visibility = showRules ? Visibility.Collapsed : Visibility.Visible;
-        RulesPage.Visibility = showRules ? Visibility.Visible : Visibility.Collapsed;
+        if (ConnectionPage is null || RulesPage is null || LogsPage is null) return;
+        ConnectionPage.Visibility = sender == ConnectionNav ? Visibility.Visible : Visibility.Collapsed;
+        RulesPage.Visibility = sender == RulesNav ? Visibility.Visible : Visibility.Collapsed;
+        LogsPage.Visibility = sender == LogsNav ? Visibility.Visible : Visibility.Collapsed;
+        ScrollToLatestLog();
     }
 
     private void ImportClicked(object sender, RoutedEventArgs e)
@@ -188,10 +193,15 @@ public partial class MainWindow : Window
         ConnectionFeedback.Text = "";
         bool profileAvailable = LoadProfile(entry);
         RefreshProfileDetails();
-        if (!profileAvailable || profile is null) return;
+        if (!profileAvailable || profile is null)
+        {
+            connectionLog.Add("Profile", ConnectionFeedback.Text);
+            return;
+        }
         if (!File.Exists(TunnelSession.EnginePath))
         {
             ConnectionFeedback.Text = "Install sing-box with Install-Engine.ps1, then try again.";
+            connectionLog.Add("Engine", "sing-box.exe was not found.");
             return;
         }
         if (!TunnelSession.IsElevated)
@@ -213,15 +223,29 @@ public partial class MainWindow : Window
             return;
         }
 
+        connectionLog.Add("Connection", $"Starting attempt in Open Xray {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)} " +
+            $"on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}.");
+        foreach (var server in profile.Endpoint.GetProperty("servers").EnumerateArray().Take(8))
+        {
+            connectionLog.Add("Profile", $"Endpoint {server.GetProperty("server").GetString()}:{server.GetProperty("server_port").GetInt32()} " +
+                $"over {server.GetProperty("network").GetString()?.ToUpperInvariant()}.");
+        }
+        var bypass = settings.Bypass;
+        connectionLog.Add("Routing", $"{bypass.Ips.Length} IP, {bypass.Domains.Length} domain, and {bypass.Applications.Length} application exceptions.");
+        string username = Username.Text;
+        string password = Password.Password;
         string configuration;
         try
         {
-            configuration = EngineConfiguration.Create(profile, settings.Bypass, Username.Text, Password.Password,
-                TunnelSession.FindLocalResolver(), KeyPassphrase.Password);
+            configuration = EngineConfiguration.Create(profile, bypass, username, password,
+                tunnel.FindLocalResolver(), KeyPassphrase.Password);
+            if (profile.RequiresPrivateKeyPassphrase)
+                connectionLog.Add("Profile", "The client private key was unlocked locally.");
         }
         catch (CryptographicException ex)
         {
             ConnectionFeedback.Text = ex.Message;
+            connectionLog.Add("Profile", "The client private key could not be unlocked.");
             KeyPassphrase.Clear();
             KeyPassphrase.Focus();
             return;
@@ -229,12 +253,67 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is InvalidOperationException or System.Net.NetworkInformation.NetworkInformationException)
         {
             ConnectionFeedback.Text = "Windows could not determine the network settings. Check your internet connection.";
+            connectionLog.Add("Network", $"Connection setup failed before starting the engine ({ex.GetType().Name}).");
             return;
         }
 
         Password.Clear();
         KeyPassphrase.Clear();
-        await tunnel.StartAsync(configuration);
+        await tunnel.StartAsync(configuration, [username, password]);
+    }
+
+    private void RefreshLogPage()
+    {
+        bool hasEntries = connectionLog.Entries.Count != 0;
+        EmptyLogs.Visibility = hasEntries ? Visibility.Collapsed : Visibility.Visible;
+        CopyLogsButton.IsEnabled = SaveLogsButton.IsEnabled = ClearLogsButton.IsEnabled = hasEntries;
+        ScrollToLatestLog();
+    }
+
+    private void FollowLogsChecked(object sender, RoutedEventArgs e) => ScrollToLatestLog();
+
+    private void ScrollToLatestLog()
+    {
+        if (LogsPage?.Visibility == Visibility.Visible && FollowLogs?.IsChecked == true && connectionLog.Entries.Count > 0)
+            LogList.ScrollIntoView(connectionLog.Entries[^1]);
+    }
+
+    private void CopyLogsClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(connectionLog.Snapshot());
+            LogFeedback.Text = "Logs copied to the clipboard.";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            LogFeedback.Text = "Windows could not write to the clipboard. Try saving the logs instead.";
+        }
+    }
+
+    private void SaveLogsClicked(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save diagnostic logs", Filter = "Log files (*.log)|*.log", DefaultExt = ".log",
+            FileName = $"OpenXray-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.log"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            File.WriteAllText(dialog.FileName, connectionLog.Snapshot());
+            LogFeedback.Text = "Diagnostic logs saved.";
+        }
+        catch (Exception ex) when (IsStoreError(ex))
+        {
+            LogFeedback.Text = "The log file could not be written. Choose another location.";
+        }
+    }
+
+    private void ClearLogsClicked(object sender, RoutedEventArgs e)
+    {
+        connectionLog.Entries.Clear();
+        LogFeedback.Text = "Logs cleared.";
     }
 
     private void RememberUsername(SavedProfile entry, string username)

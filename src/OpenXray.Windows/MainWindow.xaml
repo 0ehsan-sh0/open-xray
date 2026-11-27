@@ -149,6 +149,13 @@
                             <TextBlock Text="Split tunneling"/>
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="LogsNav" GroupName="Nav" Style="{StaticResource Nav}" Checked="NavigationChanged"
+                                 Margin="0,5,0,0" AutomationProperties.Name="Logs">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8A5;" FontFamily="Segoe MDL2 Assets" Width="24" VerticalAlignment="Center"/>
+                            <TextBlock Text="Logs"/>
+                        </StackPanel>
+                    </RadioButton>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="6,0,6,0">
                     <Border BorderBrush="#3A5255" BorderThickness="0,1,0,0" Margin="0,0,0,13"/>
@@ -299,6 +306,62 @@
             </Border>
             <TextBlock x:Name="RuleFeedback" Grid.Row="2" Style="{StaticResource Hint}" Margin="0,12,0,0"
                        AutomationProperties.LiveSetting="Polite"/>
+        </Grid>
+
+        <Grid x:Name="LogsPage" Grid.Column="1" Margin="36,29,36,27" MaxWidth="920" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel Margin="0,0,0,21">
+                <TextBlock Text="Logs" Style="{StaticResource Title}"/>
+                <TextBlock Text="Connection attempts, OpenVPN engine messages, and Windows network setup."
+                           Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+            </StackPanel>
+            <Border Grid.Row="1" Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="16,13,16,11" LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="CopyLogsButton" Content="Copy logs" Click="CopyLogsClicked" Style="{StaticResource Action}"/>
+                            <Button x:Name="SaveLogsButton" Content="Save logs…" Click="SaveLogsClicked" Style="{StaticResource Primary}" Margin="7,0,0,0"/>
+                            <Button x:Name="ClearLogsButton" Content="Clear" Click="ClearLogsClicked" Style="{StaticResource Action}" Margin="7,0,0,0"/>
+                        </StackPanel>
+                        <CheckBox x:Name="FollowLogs" Content="Follow latest" IsChecked="True"
+                                  VerticalAlignment="Center" Checked="FollowLogsChecked" Margin="0,0,6,0"/>
+                    </DockPanel>
+                    <Border Grid.Row="1" Background="#172B2F" CornerRadius="0,0,9,9" Padding="6">
+                        <Grid>
+                            <ListBox x:Name="LogList" Background="Transparent" Foreground="#E1F5F0" BorderThickness="0"
+                                     Padding="6" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel"
+                                     VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="Connection log entries">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="Foreground" Value="#E1F5F0"/>
+                                        <Setter Property="Padding" Value="2,3"/>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="EmptyLogs" Text="Start a connection to see diagnostic logs here."
+                                       Foreground="#BBD6D2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" Margin="18" IsHitTestVisible="False"/>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+            <TextBlock x:Name="LogFeedback" Grid.Row="2" Style="{StaticResource Hint}" Margin="0,12,0,0"
+                       Text="Logs stay in this window until you copy or save them." AutomationProperties.LiveSetting="Polite"/>
         </Grid>
     </Grid>
 </Window>
