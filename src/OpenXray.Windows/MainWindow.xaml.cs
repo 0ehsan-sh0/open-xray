@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -20,6 +21,7 @@ public partial class MainWindow : Window
     private readonly TunnelSession tunnel;
     private SavedSettings settings = SavedSettings.Empty;
     private OpenVpnProfile? profile;
+    private CancellationTokenSource? connectionPreparation;
     private bool refreshingProfiles;
     private bool storeAvailable = true;
     private BypassKind ruleKind;
@@ -184,6 +186,12 @@ public partial class MainWindow : Window
 
     private async void ConnectClicked(object sender, RoutedEventArgs e)
     {
+        if (connectionPreparation is { } preparing)
+        {
+            preparing.Cancel();
+            RefreshConnection();
+            return;
+        }
         if (tunnel.Active)
         {
             tunnel.Stop();
@@ -235,19 +243,37 @@ public partial class MainWindow : Window
         string username = Username.Text;
         string password = Password.Password;
         string configuration;
+        IPAddress[] protectedEndpoints;
+        using var preparation = new CancellationTokenSource();
+        connectionPreparation = preparation;
+        RefreshConnection();
         try
         {
+            var resolvedHosts = await tunnel.ResolveEndpointHostsAsync(profile, preparation.Token);
+            preparation.Token.ThrowIfCancellationRequested();
+            protectedEndpoints = EngineConfiguration.GetEndpointAddresses(profile, resolvedHosts);
+            if (protectedEndpoints.Length == 0)
+            {
+                ConnectionFeedback.Text = "Windows could not resolve any VPN endpoint. See Logs for details.";
+                return;
+            }
+            connectionLog.Add("Routing", $"Keeping {protectedEndpoints.Length} VPN endpoint address(es) outside the tunnel routes.");
             configuration = EngineConfiguration.Create(profile, bypass, username, password,
-                tunnel.FindLocalResolver(), KeyPassphrase.Password);
+                tunnel.FindLocalResolver(), KeyPassphrase.Password, resolvedHosts);
             if (profile.RequiresPrivateKeyPassphrase)
                 connectionLog.Add("Profile", "The client private key was unlocked locally.");
+        }
+        catch (OperationCanceledException) when (preparation.IsCancellationRequested)
+        {
+            connectionLog.Add("Connection", "Connection cancelled before the tunnel started.");
+            return;
         }
         catch (CryptographicException ex)
         {
             ConnectionFeedback.Text = ex.Message;
             connectionLog.Add("Profile", "The client private key could not be unlocked.");
             KeyPassphrase.Clear();
-            KeyPassphrase.Focus();
+            _ = Dispatcher.InvokeAsync(() => KeyPassphrase.Focus());
             return;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Net.NetworkInformation.NetworkInformationException)
@@ -256,10 +282,15 @@ public partial class MainWindow : Window
             connectionLog.Add("Network", $"Connection setup failed before starting the engine ({ex.GetType().Name}).");
             return;
         }
+        finally
+        {
+            connectionPreparation = null;
+            if (IsLoaded) RefreshConnection();
+        }
 
         Password.Clear();
         KeyPassphrase.Clear();
-        await tunnel.StartAsync(configuration, [username, password]);
+        await tunnel.StartAsync(configuration, [username, password], protectedEndpoints);
     }
 
     private void RefreshLogPage()
@@ -342,11 +373,14 @@ public partial class MainWindow : Window
 
     private void RefreshConnection()
     {
-        string label = tunnel.Status == TunnelStatus.Failed ? "Connection failed" : tunnel.Status.ToString();
+        bool preparing = connectionPreparation is not null;
+        bool cancelling = connectionPreparation?.IsCancellationRequested == true;
+        string label = preparing ? "Preparing connection" : tunnel.Status == TunnelStatus.Failed ? "Connection failed" : tunnel.Status.ToString();
         MainStatus.Text = label;
         RailStatus.Text = label;
         Color color = tunnel.Status switch
         {
+            _ when preparing => Color.FromRgb(170, 106, 21),
             TunnelStatus.Connected => Color.FromRgb(0, 133, 109),
             TunnelStatus.Connecting or TunnelStatus.Reconnecting or TunnelStatus.Disconnecting => Color.FromRgb(170, 106, 21),
             TunnelStatus.Failed => Color.FromRgb(177, 68, 64),
@@ -356,26 +390,27 @@ public partial class MainWindow : Window
         RailDot.Fill = tunnel.Status == TunnelStatus.Connected ? new SolidColorBrush(Color.FromRgb(125, 222, 196)) : StatusDot.Fill;
         bool engineAvailable = File.Exists(TunnelSession.EnginePath);
         bool elevated = TunnelSession.IsElevated;
-        ConnectionDetail.Text = tunnel.Detail ?? ((profile, engineAvailable, elevated) switch
+        ConnectionDetail.Text = preparing ? "Resolving VPN endpoints before starting the tunnel." : tunnel.Detail ?? ((profile, engineAvailable, elevated) switch
         {
             (null, _, _) => SelectedProfile is null ? "Import a profile to get started." : "Open the original .ovpn to restore this profile.",
             (_, false, _) => "Install the sing-box engine to connect.",
             (_, _, false) => "Select Connect as admin to continue.",
             _ => "Ready when you are."
         });
-        ConnectButton.IsEnabled = (SelectedProfile is not null || tunnel.Active) && tunnel.Status != TunnelStatus.Disconnecting;
+        ConnectButton.IsEnabled = !cancelling && (SelectedProfile is not null || tunnel.Active) && tunnel.Status != TunnelStatus.Disconnecting;
         ConnectButton.Content = tunnel.Status switch
         {
+            _ when cancelling => "Cancelling…",
+            _ when preparing => "Cancel",
             TunnelStatus.Disconnecting => "Disconnecting…",
             TunnelStatus.Connecting => "Cancel",
             TunnelStatus.Connected or TunnelStatus.Reconnecting => "Disconnect",
             _ when profile is not null && engineAvailable && !elevated => "Connect as admin",
             _ => "Connect"
         };
-        ImportButton.IsEnabled = !tunnel.Active && storeAvailable;
-        ProfilePicker.IsEnabled = !tunnel.Active && storeAvailable;
-        CredentialsPanel.IsEnabled = PrivateKeyPanel.IsEnabled = elevated && !tunnel.Active;
-        RemoveProfileButton.IsEnabled = !tunnel.Active && storeAvailable;
+        bool canEditProfile = !preparing && !tunnel.Active;
+        ImportButton.IsEnabled = ProfilePicker.IsEnabled = RemoveProfileButton.IsEnabled = canEditProfile && storeAvailable;
+        CredentialsPanel.IsEnabled = PrivateKeyPanel.IsEnabled = elevated && canEditProfile;
     }
 
     private void RuleTabChanged(object sender, RoutedEventArgs e)
@@ -512,6 +547,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        connectionPreparation?.Cancel();
         tunnel.Dispose();
         base.OnClosed(e);
     }

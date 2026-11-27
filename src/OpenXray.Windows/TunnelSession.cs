@@ -46,7 +46,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
     internal string? Detail { get; private set; }
     internal event Action? Changed;
 
-    internal async Task StartAsync(string configuration, IReadOnlyList<string> secrets)
+    internal async Task StartAsync(string configuration, IReadOnlyList<string> secrets, IPAddress[] protectedEndpoints)
     {
         if (Active) return;
 
@@ -63,8 +63,8 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
             },
             EnableRaisingEvents = true
         };
-        engine.OutputDataReceived += (_, e) => QueueLog(engine, e.Data, secrets);
-        engine.ErrorDataReceived += (_, e) => QueueLog(engine, e.Data, secrets);
+        engine.OutputDataReceived += (_, e) => QueueLog(engine, e.Data, secrets, protectedEndpoints);
+        engine.ErrorDataReceived += (_, e) => QueueLog(engine, e.Data, secrets, protectedEndpoints);
 
         bool observing = false;
         try
@@ -119,7 +119,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
         job = null;
     }
 
-    private void QueueLog(Process engine, string? line, IReadOnlyList<string> secrets)
+    private void QueueLog(Process engine, string? line, IReadOnlyList<string> secrets, IPAddress[] protectedEndpoints)
     {
         if (line is null || VpnEngineEvent.Parse(line, secrets) is not { } report) return;
 
@@ -128,6 +128,8 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
             if (process != engine) return;
             log.Add("Engine", report.Log);
             if (Status == TunnelStatus.Disconnecting) return;
+            if (report.IsTunnelInterfaceReady)
+                LogEndpointRoutes(protectedEndpoints);
             if (report.Failure is not null) failure = report.Failure;
             if (report.IsConnected)
             {
@@ -150,6 +152,70 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
                 StopProcess(engine);
             }
         });
+    }
+
+    internal async Task<IReadOnlyDictionary<string, IPAddress[]>> ResolveEndpointHostsAsync(
+        OpenVpnProfile profile, CancellationToken cancellationToken)
+    {
+        var hosts = profile.Endpoint.GetProperty("servers").EnumerateArray()
+            .Select(server => server.GetProperty("server").GetString()!)
+            .Where(host => !IPAddress.TryParse(host, out _))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        var results = await Task.WhenAll(hosts.Select(async host =>
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(host, timeout.Token);
+                log.Add("Network", $"Resolved VPN endpoint {host} to {addresses.Length} address(es) before starting the tunnel.");
+                return (Host: host, Addresses: addresses);
+            }
+            catch (SocketException ex)
+            {
+                log.Add("Network", $"Could not resolve VPN endpoint {host} ({ex.SocketErrorCode}).");
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                log.Add("Network", $"The DNS lookup for VPN endpoint {host} timed out.");
+            }
+            return (Host: host, Addresses: Array.Empty<IPAddress>());
+        }));
+        return results.ToDictionary(result => result.Host, result => result.Addresses, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void LogEndpointRoutes(IPAddress[] addresses)
+    {
+        try
+        {
+            var interfaces = NetworkInterface.GetAllNetworkInterfaces();
+            foreach (var address in addresses.Take(8))
+            {
+                try
+                {
+                    // An unbound datagram socket selects the system route without sending a packet.
+                    using var socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+                    socket.Connect(address, 443);
+                    var source = ((IPEndPoint)socket.LocalEndPoint!).Address;
+                    var adapter = interfaces.FirstOrDefault(nic => nic.GetIPProperties().UnicastAddresses
+                        .Any(unicast => unicast.Address.Equals(source)));
+                    log.Add("Routing", adapter is null
+                        ? $"VPN endpoint {address} uses source {source} after TUN startup."
+                        : $"VPN endpoint {address} routes through {adapter.Name} after TUN startup.");
+                    if (string.Equals(adapter?.Name, "OpenXray", StringComparison.OrdinalIgnoreCase))
+                        log.Add("Routing", $"Warning. VPN endpoint {address} still routes into the tunnel.");
+                }
+                catch (SocketException ex)
+                {
+                    log.Add("Routing", $"Route check for VPN endpoint {address} returned {ex.SocketErrorCode}.");
+                }
+            }
+        }
+        catch (NetworkInformationException)
+        {
+            log.Add("Routing", "Windows could not report the adapters for the VPN endpoint route check.");
+        }
     }
 
     private async Task ObserveExitAsync(Process engine)

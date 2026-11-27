@@ -2,7 +2,8 @@ using System.Text.RegularExpressions;
 
 namespace OpenXray.Core;
 
-public sealed partial record VpnEngineEvent(string Log, string? Failure, bool IsConnected, bool IsRetrying, bool IsTerminal)
+public sealed partial record VpnEngineEvent(string Log, string? Failure, bool IsConnected, bool IsRetrying, bool IsTerminal,
+    bool IsTunnelInterfaceReady)
 {
     public static VpnEngineEvent? Parse(string line, IReadOnlyList<string> secrets)
     {
@@ -15,9 +16,10 @@ public sealed partial record VpnEngineEvent(string Log, string? Failure, bool Is
         string vpnPrefix = $"endpoint/openvpn-client[{EngineConfiguration.VpnTag}]:";
         bool vpn = message.StartsWith(vpnPrefix, StringComparison.Ordinal);
         bool tun = message.StartsWith("inbound/tun[", StringComparison.Ordinal);
+        bool tunReady = tun && Has(message, "started at ");
         if (message.StartsWith(vpnPrefix + " outbound ", StringComparison.Ordinal) ||
             message.StartsWith(vpnPrefix + " inbound ", StringComparison.Ordinal) ||
-            tun && Has(message, "connection to ", "connection from ", "packet connection"))
+            tun && Has(message, "connection to ", "connection from ", "packet connection", "inbound DNS packet"))
             return null;
 
         if (!vpn && !tun && !message.StartsWith("network:", StringComparison.Ordinal) &&
@@ -40,6 +42,8 @@ public sealed partial record VpnEngineEvent(string Log, string? Failure, bool Is
             failure = "TLS certificate verification failed. Check the profile and the Windows clock.";
         else if (vpn && Has(message, "handshake timeout", "handshake timed out"))
             failure = "The OpenVPN handshake timed out.";
+        else if (vpn && Has(message, "dial tcp ") && Has(message, "i/o timeout", "context deadline exceeded"))
+            failure = "The TCP connection to the VPN endpoint timed out before the handshake.";
         else if (vpn && Has(message, "connection reset", "forcibly closed", "unexpected EOF", "connection refused"))
             failure = "The VPN endpoint closed or refused the transport connection.";
         else if (vpn && Has(message, "no route to host", "network is unreachable", "no such host"))
@@ -65,7 +69,7 @@ public sealed partial record VpnEngineEvent(string Log, string? Failure, bool Is
             }
         }
         message = new string(message.Where(character => !char.IsControl(character)).Take(1200).ToArray());
-        return new VpnEngineEvent($"{severity} {message}", failure, connected, retrying, terminal);
+        return new VpnEngineEvent($"{severity} {message}", failure, connected, retrying, terminal, tunReady);
     }
 
     private static bool Has(string value, params string[] terms) =>

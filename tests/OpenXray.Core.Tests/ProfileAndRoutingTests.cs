@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using Org.BouncyCastle.OpenSsl;
@@ -82,6 +83,44 @@ public class ProfileAndRoutingTests
         Assert.False(endpoint.TryGetProperty("data_ciphers_fallback", out _));
         Assert.Equal(["AES-256-GCM", "AES-128-GCM"],
             endpoint.GetProperty("data_ciphers").EnumerateArray().Select(cipher => cipher.GetString()));
+    }
+
+    [Fact]
+    public void WindowsTunExcludesBothFamiliesOfLiteralVpnEndpoint()
+    {
+        byte[] source = Encoding.UTF8.GetBytes(ProfileText.Replace("vpn.example.net", "192.0.2.42")
+            .Replace("backup.example.net", "2001:db8::42"));
+        var profile = OpenVpnProfile.Parse(source);
+        using var json = JsonDocument.Parse(EngineConfiguration.Create(profile, BypassRules.Empty, "test", "test", "192.0.2.53"));
+
+        var tun = json.RootElement.GetProperty("inbounds")[0];
+        Assert.Equal(["192.0.2.42/32", "2001:db8::42/128"],
+            tun.GetProperty("route_exclude_address").EnumerateArray().Select(item => item.GetString()));
+        Assert.True(tun.GetProperty("strict_route").GetBoolean());
+    }
+
+    [Fact]
+    public void VpnHostnameUsesTheSameAddressesForExclusionsAndDialing()
+    {
+        var profile = OpenVpnProfile.Parse(Encoding.UTF8.GetBytes(ProfileText));
+        var resolved = new Dictionary<string, IPAddress[]>
+        {
+            ["vpn.example.net"] = [IPAddress.Parse("192.0.2.42")],
+            ["backup.example.net"] = []
+        };
+        using var json = JsonDocument.Parse(EngineConfiguration.Create(profile, BypassRules.Empty, "test", "test", "192.0.2.53",
+            resolvedEndpointHosts: resolved));
+
+        var root = json.RootElement;
+        var endpoint = root.GetProperty("endpoints")[0];
+        Assert.Single(endpoint.GetProperty("servers").EnumerateArray());
+        Assert.Equal("vpn.example.net", endpoint.GetProperty("servers")[0].GetProperty("server").GetString());
+        Assert.Equal("Company VPN", endpoint.GetProperty("tls").GetProperty("server_name").GetString());
+        var dns = root.GetProperty("dns").GetProperty("servers").EnumerateArray()
+            .Single(server => server.GetProperty("tag").GetString() == endpoint.GetProperty("domain_resolver").GetString());
+        Assert.Equal("hosts", dns.GetProperty("type").GetString());
+        Assert.Equal("192.0.2.42", dns.GetProperty("predefined").GetProperty("vpn.example.net")[0].GetString());
+        Assert.Equal("192.0.2.42/32", root.GetProperty("inbounds")[0].GetProperty("route_exclude_address")[0].GetString());
     }
 
     [Fact]
