@@ -1,0 +1,16 @@
+sing-box 1.14.4
+Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>
+Licensed under GNU GPL version 3 or later. See engine\LICENSE and engine\GPL-3.0.txt.
+
+The engine payload is copied without modification from the official Windows release.
+Binary and corresponding source are available at
+https://github.com/SagerNet/sing-box/releases/tag/v1.14.4
+https://github.com/SagerNet/sing-box/tree/c005f35300ce76427dc285481ec5695f5b179cd2
+Source build instructions and dependency versions are in that revision.
+
+The self-contained Windows app embeds the .NET and Windows Desktop runtimes.
+See the licenses folder for the runtime licenses and notices. Upstream copies are available at
+https://github.com/dotnet/runtime/blob/release/10.0/LICENSE.TXT
+https://github.com/dotnet/runtime/blob/release/10.0/THIRD-PARTY-NOTICES.TXT
+https://github.com/dotnet/wpf/blob/release/10.0/LICENSE.TXT
+https://github.com/dotnet/wpf/blob/release/10.0/THIRD-PARTY-NOTICES.TXT

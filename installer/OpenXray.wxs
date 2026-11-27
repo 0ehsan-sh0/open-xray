@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+    <Package Name="Open Xray" Manufacturer="Open Xray" Version="$(var.ProductVersion)"
+             UpgradeCode="94CD6B3B-1FD8-4D13-AD2C-8B46E68E05F6" Scope="perMachine" InstallerVersion="500">
+        <MajorUpgrade DowngradeErrorMessage="A newer version of Open Xray is already installed." />
+        <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+        <StandardDirectory Id="ProgramFiles64Folder">
+            <Directory Id="INSTALLFOLDER" Name="Open Xray">
+                <Component Id="DesktopApp" Guid="F3E8EAAD-AF19-464A-8B29-326BE5E46550">
+                    <File Id="AppExecutable" Source="!(bindpath.Payload)\OpenXray.exe" KeyPath="yes" />
+                    <File Source="!(bindpath.Payload)\ThirdPartyNotices.txt" />
+                    <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Open Xray"
+                              Target="[#AppExecutable]" WorkingDirectory="INSTALLFOLDER" />
+                </Component>
+                <Directory Id="NOTICESDIR" Name="licenses">
+                    <Component Id="RuntimeLicenses" Guid="C9B2CC73-DC1A-4939-9D92-76D175F9EE6C">
+                        <File Source="!(bindpath.Payload)\licenses\runtime-LICENSE.TXT" KeyPath="yes" />
+                        <File Source="!(bindpath.Payload)\licenses\runtime-THIRD-PARTY-NOTICES.TXT" />
+                        <File Source="!(bindpath.Payload)\licenses\wpf-LICENSE.TXT" />
+                        <File Source="!(bindpath.Payload)\licenses\wpf-THIRD-PARTY-NOTICES.TXT" />
+                    </Component>
+                </Directory>
+                <Directory Id="ENGINEDIR" Name="engine">
+                    <Component Id="OpenVpnEngine" Guid="C465FD02-9016-424B-8CD7-6FC342DE78AB">
+                        <File Source="!(bindpath.Payload)\engine\sing-box.exe" KeyPath="yes" />
+                        <File Source="!(bindpath.Payload)\engine\libcronet.dll" />
+                        <File Source="!(bindpath.Payload)\engine\LICENSE" />
+                        <File Source="!(bindpath.Payload)\engine\GPL-3.0.txt" />
+                    </Component>
+                </Directory>
+            </Directory>
+        </StandardDirectory>
+        <StandardDirectory Id="ProgramMenuFolder" />
+        <Feature Id="OpenXray" Title="Open Xray" Level="1">
+            <ComponentRef Id="DesktopApp" />
+            <ComponentRef Id="OpenVpnEngine" />
+            <ComponentRef Id="RuntimeLicenses" />
+        </Feature>
+    </Package>
+</Wix>

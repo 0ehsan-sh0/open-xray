@@ -1,35 +1,46 @@
+param(
+    [string]$DestinationPath = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OpenXray\engine'),
+    [ValidateSet('X64', 'Arm64')]
+    [string]$Architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString(),
+    [string]$ArchivePath
+)
+
 $ErrorActionPreference = 'Stop'
 $version = '1.14.4'
-$architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-$release = switch ($architecture) {
+$release = switch ($Architecture) {
     'X64'   { @{ Name = 'amd64'; Hash = '99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df' } }
     'Arm64' { @{ Name = 'arm64'; Hash = '8cd0a4d0cd8cd480be5731ac31f17038969a42d12add9feb6e031fd43d85bbae' } }
     default { throw 'Open Xray supports 64-bit x64 and ARM64 Windows.' }
 }
 
-$engineDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OpenXray\engine'
+$engineDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DestinationPath)
 $staging = Join-Path ([IO.Path]::GetTempPath()) ("OpenXray-engine-" + [Guid]::NewGuid().ToString('N'))
 $package = "sing-box-$version-windows-$($release.Name)"
 $archive = Join-Path $staging "$package.zip"
 New-Item -ItemType Directory -Path $staging | Out-Null
 try {
     $ProgressPreference = 'SilentlyContinue'
-    $download = "https://github.com/SagerNet/sing-box/releases/download/v$version/$package.zip"
-    try {
-        Invoke-WebRequest -Uri $download -OutFile $archive -TimeoutSec 90 -UseBasicParsing
+    if ($ArchivePath) {
+        $archive = (Resolve-Path -LiteralPath $ArchivePath).Path
     }
-    catch {
-        $metadata = Invoke-RestMethod "https://api.github.com/repos/SagerNet/sing-box/releases/tags/v$version" -TimeoutSec 25
-        $assetId = ($metadata.assets | Where-Object name -EQ "$package.zip").id
-        if (!$assetId) { throw }
-        $assetRequest = @{
-            Uri = "https://api.github.com/repos/SagerNet/sing-box/releases/assets/$assetId"
-            Headers = @{ Accept = 'application/octet-stream' }
-            OutFile = $archive
-            TimeoutSec = 90
-            UseBasicParsing = $true
+    else {
+        $download = "https://github.com/SagerNet/sing-box/releases/download/v$version/$package.zip"
+        try {
+            Invoke-WebRequest -Uri $download -OutFile $archive -TimeoutSec 90 -UseBasicParsing
         }
-        Invoke-WebRequest @assetRequest
+        catch {
+            $metadata = Invoke-RestMethod "https://api.github.com/repos/SagerNet/sing-box/releases/tags/v$version" -TimeoutSec 25
+            $assetId = ($metadata.assets | Where-Object name -EQ "$package.zip").id
+            if (!$assetId) { throw }
+            $assetRequest = @{
+                Uri = "https://api.github.com/repos/SagerNet/sing-box/releases/assets/$assetId"
+                Headers = @{ Accept = 'application/octet-stream' }
+                OutFile = $archive
+                TimeoutSec = 90
+                UseBasicParsing = $true
+            }
+            Invoke-WebRequest @assetRequest
+        }
     }
 
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $release.Hash) {

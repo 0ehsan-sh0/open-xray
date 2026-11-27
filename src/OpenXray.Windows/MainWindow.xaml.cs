@@ -191,7 +191,7 @@ public partial class MainWindow : Window
         {
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
             if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-                start.ArgumentList.Add(typeof(MainWindow).Assembly.Location);
+                start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, $"{typeof(MainWindow).Assembly.GetName().Name}.dll"));
             using var elevated = Process.Start(start);
             if (elevated is null) throw new InvalidOperationException("Windows did not launch the app.");
             Close();
