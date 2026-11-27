@@ -40,6 +40,51 @@ public class ProfileAndRoutingTests
     }
 
     [Fact]
+    public void WindowsImportsUnixPrivilegeOptionsAndTheReplayLogOption()
+    {
+        byte[] source = Encoding.UTF8.GetBytes(ProfileText + """
+
+            user nobody
+            group nogroup
+            mute-replay-warnings
+            """);
+        var profile = OpenVpnProfile.Parse(source);
+        using var json = JsonDocument.Parse(EngineConfiguration.Create(
+            profile, BypassRules.Empty, "test-vpn-user", "test-login", "192.0.2.53"));
+        var endpoint = json.RootElement.GetProperty("endpoints")[0];
+
+        Assert.Equal("test-vpn-user", endpoint.GetProperty("username").GetString());
+        Assert.False(endpoint.TryGetProperty("user", out _));
+        Assert.False(endpoint.TryGetProperty("group", out _));
+        Assert.False(endpoint.TryGetProperty("mute-replay-warnings", out _));
+        Assert.Equal(source, profile.SavedFile);
+    }
+
+    [Fact]
+    public void LegacyCipherIsAvailableForTlsNegotiationAndFallback()
+    {
+        byte[] source = Encoding.UTF8.GetBytes(ProfileText.Replace("data-ciphers AES-256-GCM:AES-128-GCM",
+            "cipher AES-256-CBC"));
+        var endpoint = OpenVpnProfile.Parse(source).Endpoint;
+
+        Assert.False(endpoint.TryGetProperty("cipher", out _));
+        Assert.Equal("AES-256-CBC", endpoint.GetProperty("data_ciphers_fallback").GetString());
+        Assert.Contains(endpoint.GetProperty("data_ciphers").EnumerateArray(), cipher => cipher.GetString() == "AES-256-CBC");
+    }
+
+    [Fact]
+    public void ExplicitDataCiphersTakePrecedenceOverLegacyCipher()
+    {
+        byte[] source = Encoding.UTF8.GetBytes(ProfileText + "\ncipher AES-256-CBC\n");
+        var endpoint = OpenVpnProfile.Parse(source).Endpoint;
+
+        Assert.False(endpoint.TryGetProperty("cipher", out _));
+        Assert.False(endpoint.TryGetProperty("data_ciphers_fallback", out _));
+        Assert.Equal(["AES-256-GCM", "AES-128-GCM"],
+            endpoint.GetProperty("data_ciphers").EnumerateArray().Select(cipher => cipher.GetString()));
+    }
+
+    [Fact]
     public void EncryptedPrivateKeyCanBeImportedAndExportedUnchanged()
     {
         using var key = RSA.Create(2048);

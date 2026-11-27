@@ -111,6 +111,7 @@ public sealed class OpenVpnProfile
         string protocol = "udp";
         string port = "1194";
         string? directionValue = null;
+        string? legacyCipher = null;
         bool asksForCredentials = false;
 
         foreach (string[] words in directives)
@@ -124,6 +125,13 @@ public sealed class OpenVpnProfile
             {
                 case "dev" when Value().StartsWith("tun", StringComparison.OrdinalIgnoreCase):
                 case "dev-type" when Value() == "tun":
+                    break;
+                case "user":
+                case "group":
+                    if (words.Length != 2) throw Invalid(option);
+                    break;
+                case "mute-replay-warnings":
+                    if (words.Length != 1) throw Invalid(option);
                     break;
                 case "proto": protocol = Value(); break;
                 case "port":
@@ -175,8 +183,8 @@ public sealed class OpenVpnProfile
                     directionValue = Value();
                     if (directionValue is not ("0" or "1")) throw Invalid(option);
                     break;
-                case "auth":
-                case "cipher": endpoint[option] = Value(); break;
+                case "auth": endpoint[option] = Value(); break;
+                case "cipher": legacyCipher = Value(); break;
                 case "data-ciphers":
                 case "ncp-ciphers": endpoint["data_ciphers"] = Value().Split(':'); break;
                 case "data-ciphers-fallback": endpoint["data_ciphers_fallback"] = Value(); break;
@@ -247,6 +255,14 @@ public sealed class OpenVpnProfile
         }).ToArray();
         endpoint["servers"] = servers;
         endpoint["tls"] = tls;
+        if (legacyCipher is not null && !endpoint.ContainsKey("data_ciphers"))
+        {
+            if (legacyCipher.Equals("none", StringComparison.OrdinalIgnoreCase))
+                throw Invalid("cipher");
+            endpoint["data_ciphers"] = new[] { "AES-256-GCM", "AES-128-GCM", "CHACHA20-POLY1305", legacyCipher }
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            endpoint.TryAdd("data_ciphers_fallback", legacyCipher);
+        }
         if (routeFilters.Count > 0)
             endpoint["pull_filters"] = routeFilters;
         if (embed.Count > 0)
