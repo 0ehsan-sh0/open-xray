@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace OpenXray.Core.Tests;
 
 public class VpnEngineEventTests
@@ -12,6 +14,7 @@ public class VpnEngineEventTests
         Assert.Contains("192.0.2.1:443 over tcp", report.Log);
         Assert.Contains("retrying in 1s", report.Log);
         Assert.Contains("handshake", report.Failure);
+        Assert.Null(report.TimedOutTcpEndpoint);
     }
 
     [Theory]
@@ -23,24 +26,29 @@ public class VpnEngineEventTests
     public void PrivateTrafficAndConfigurationAreExcluded(string raw) =>
         Assert.Null(VpnEngineEvent.Parse(raw, []));
 
-    [Fact]
-    public void TcpDialTimeoutIsSeparatedFromTlsHandshakeTimeout()
+    [Theory]
+    [InlineData("192.0.2.42", "192.0.2.42:443")]
+    [InlineData("2001:db8::42", "[2001:db8::42]:443")]
+    public void TcpDialTimeoutIsSeparatedFromTlsHandshakeTimeout(string ip, string endpoint)
     {
         var report = VpnEngineEvent.Parse(
-            "DEBUG[0030] endpoint/openvpn-client[company-vpn]: session failed; retrying in 4s: dial tcp 192.0.2.42:443: i/o timeout", []);
+            $"DEBUG[0030] endpoint/openvpn-client[company-vpn]: session failed; retrying in 4s: dial tcp {endpoint}: i/o timeout", []);
 
         Assert.NotNull(report);
         Assert.Contains("TCP", report.Failure);
         Assert.True(report.IsRetrying);
+        Assert.Equal(new IPEndPoint(IPAddress.Parse(ip), 443), report.TimedOutTcpEndpoint);
     }
 
-    [Fact]
-    public void TunStartupTriggersRouteDiagnostics()
+    [Theory]
+    [InlineData("inbound/tun[windows-tun]: started at OpenXray", false)]
+    [InlineData("sing-box started (2.21s)", true)]
+    public void RouteDiagnosticsWaitForTheEngineToFinishStarting(string message, bool ready)
     {
-        var report = VpnEngineEvent.Parse("INFO[0000] inbound/tun[windows-tun]: started at OpenXray", ["started"]);
+        var report = VpnEngineEvent.Parse($"INFO[0000] {message}", ["started"]);
 
         Assert.NotNull(report);
-        Assert.True(report.IsTunnelInterfaceReady);
+        Assert.Equal(ready, report.IsEngineReady);
         Assert.False(report.IsConnected);
     }
 

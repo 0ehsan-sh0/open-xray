@@ -22,6 +22,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
     private SafeFileHandle? job;
     private CancellationTokenSource? deadline;
     private string? failure;
+    private bool tcpProbeStarted;
 
     internal static string EnginePath
     {
@@ -51,6 +52,7 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
         if (Active) return;
 
         failure = null;
+        tcpProbeStarted = false;
         var engine = new Process
         {
             StartInfo = new ProcessStartInfo(EnginePath)
@@ -128,12 +130,13 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
             if (process != engine) return;
             log.Add("Engine", report.Log);
             if (Status == TunnelStatus.Disconnecting) return;
-            if (report.IsTunnelInterfaceReady)
+            if (report.IsEngineReady)
                 LogEndpointRoutes(protectedEndpoints);
             if (report.Failure is not null) failure = report.Failure;
             if (report.IsConnected)
             {
                 failure = null;
+                tcpProbeStarted = false;
                 StopDeadline();
                 SetStatus(TunnelStatus.Connected, "Non-matching traffic uses the company VPN.");
             }
@@ -145,6 +148,12 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
             else if (report.Failure is not null && Status is TunnelStatus.Connecting or TunnelStatus.Reconnecting)
             {
                 SetStatus(Status, $"{report.Failure} See Logs for details.");
+            }
+            if (!tcpProbeStarted && report.TimedOutTcpEndpoint is { } target &&
+                protectedEndpoints.Contains(target.Address) && deadline is { } handshakeDeadline)
+            {
+                tcpProbeStarted = true;
+                _ = ProbeTcpEndpointAsync(engine, target, handshakeDeadline.Token);
             }
             if (report.IsTerminal)
             {
@@ -201,8 +210,8 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
                     var adapter = interfaces.FirstOrDefault(nic => nic.GetIPProperties().UnicastAddresses
                         .Any(unicast => unicast.Address.Equals(source)));
                     log.Add("Routing", adapter is null
-                        ? $"VPN endpoint {address} uses source {source} after TUN startup."
-                        : $"VPN endpoint {address} routes through {adapter.Name} after TUN startup.");
+                        ? $"Windows selected source address {source} for VPN endpoint {address} after route installation."
+                        : $"Windows selected {adapter.Name} as the source adapter for VPN endpoint {address} after route installation.");
                     if (string.Equals(adapter?.Name, "OpenXray", StringComparison.OrdinalIgnoreCase))
                         log.Add("Routing", $"Warning. VPN endpoint {address} still routes into the tunnel.");
                 }
@@ -216,6 +225,30 @@ internal sealed class TunnelSession(Dispatcher dispatcher, ConnectionLog log) : 
         {
             log.Add("Routing", "Windows could not report the adapters for the VPN endpoint route check.");
         }
+    }
+
+    private async Task ProbeTcpEndpointAsync(Process engine, IPEndPoint target, CancellationToken sessionToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        using var socket = new Socket(target.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        string result;
+        try
+        {
+            await socket.ConnectAsync(target, timeout.Token);
+            result = "connected";
+        }
+        catch (OperationCanceledException)
+        {
+            if (sessionToken.IsCancellationRequested) return;
+            result = "timed out";
+        }
+        catch (SocketException ex)
+        {
+            result = ex.SocketErrorCode.ToString();
+        }
+        if (process == engine && !sessionToken.IsCancellationRequested)
+            log.Add("Network", $"Independent TCP check of {target} during the engine retry: {result}.");
     }
 
     private async Task ObserveExitAsync(Process engine)

@@ -1,9 +1,10 @@
+using System.Net;
 using System.Text.RegularExpressions;
 
 namespace OpenXray.Core;
 
 public sealed partial record VpnEngineEvent(string Log, string? Failure, bool IsConnected, bool IsRetrying, bool IsTerminal,
-    bool IsTunnelInterfaceReady)
+    bool IsEngineReady, IPEndPoint? TimedOutTcpEndpoint)
 {
     public static VpnEngineEvent? Parse(string line, IReadOnlyList<string> secrets)
     {
@@ -16,15 +17,14 @@ public sealed partial record VpnEngineEvent(string Log, string? Failure, bool Is
         string vpnPrefix = $"endpoint/openvpn-client[{EngineConfiguration.VpnTag}]:";
         bool vpn = message.StartsWith(vpnPrefix, StringComparison.Ordinal);
         bool tun = message.StartsWith("inbound/tun[", StringComparison.Ordinal);
-        bool tunReady = tun && Has(message, "started at ");
+        bool engineReady = message.StartsWith("sing-box started", StringComparison.Ordinal);
         if (message.StartsWith(vpnPrefix + " outbound ", StringComparison.Ordinal) ||
             message.StartsWith(vpnPrefix + " inbound ", StringComparison.Ordinal) ||
             tun && Has(message, "connection to ", "connection from ", "packet connection", "inbound DNS packet"))
             return null;
 
         if (!vpn && !tun && !message.StartsWith("network:", StringComparison.Ordinal) &&
-            !message.StartsWith("dns/openvpn[", StringComparison.Ordinal) &&
-            !message.StartsWith("sing-box started", StringComparison.Ordinal) && severity != "FATAL")
+            !message.StartsWith("dns/openvpn[", StringComparison.Ordinal) && !engineReady && severity != "FATAL")
             return null;
 
         bool terminal = vpn && Has(message, "client terminated");
@@ -32,6 +32,7 @@ public sealed partial record VpnEngineEvent(string Log, string? Failure, bool Is
         bool connected = vpn && Has(message, "tunnel established to ", "tunnel re-established to ");
         bool rejected = vpn && Has(message, "AUTH_FAILED", "authentication failed", "authentication rejected");
         string? failure = null;
+        IPEndPoint? timedOutTcpEndpoint = null;
         if (vpn && Has(message, "no shared cipher", "no shared data cipher", "no common cipher", "no mutually supported cipher", "cipher negotiation", "unsupported cipher"))
             failure = "The VPN endpoints could not agree on a data cipher.";
         else if (rejected)
@@ -43,7 +44,12 @@ public sealed partial record VpnEngineEvent(string Log, string? Failure, bool Is
         else if (vpn && Has(message, "handshake timeout", "handshake timed out"))
             failure = "The OpenVPN handshake timed out.";
         else if (vpn && Has(message, "dial tcp ") && Has(message, "i/o timeout", "context deadline exceeded"))
+        {
             failure = "The TCP connection to the VPN endpoint timed out before the handshake.";
+            var address = TcpDialAddress().Match(message);
+            if (address.Success)
+                IPEndPoint.TryParse(address.Groups["endpoint"].ValueSpan, out timedOutTcpEndpoint);
+        }
         else if (vpn && Has(message, "connection reset", "forcibly closed", "unexpected EOF", "connection refused"))
             failure = "The VPN endpoint closed or refused the transport connection.";
         else if (vpn && Has(message, "no route to host", "network is unreachable", "no such host"))
@@ -69,7 +75,7 @@ public sealed partial record VpnEngineEvent(string Log, string? Failure, bool Is
             }
         }
         message = new string(message.Where(character => !char.IsControl(character)).Take(1200).ToArray());
-        return new VpnEngineEvent($"{severity} {message}", failure, connected, retrying, terminal, tunReady);
+        return new VpnEngineEvent($"{severity} {message}", failure, connected, retrying, terminal, engineReady, timedOutTcpEndpoint);
     }
 
     private static bool Has(string value, params string[] terms) =>
@@ -77,6 +83,9 @@ public sealed partial record VpnEngineEvent(string Log, string? Failure, bool Is
 
     [GeneratedRegex(@"^(?<level>TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\[[^\]\r\n]{1,24}\]\s+(?:\[[^\]\r\n]{1,80}\]\s+)?")]
     private static partial Regex LogHeader();
+
+    [GeneratedRegex(@"\bdial tcp (?<endpoint>\S+): ")]
+    private static partial Regex TcpDialAddress();
 
     [GeneratedRegex(@"-----BEGIN|-----END|PUSH_REPLY|AUTH_PENDING|WEB_AUTH|OPEN_URL|CRV1:|auth-token|(?:password|passphrase|username|client_key|static_key)[""']?\s*[:=]", RegexOptions.IgnoreCase)]
     private static partial Regex PrivatePayload();
