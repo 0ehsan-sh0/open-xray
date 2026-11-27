@@ -4,6 +4,10 @@ Open Xray is a Windows OpenVPN client with direct-routing rules for IP addresses
 
 ## Set up
 
+On Windows 10 or 11 (x64), download the MSI from this repository's **Releases** page and open it. The installer includes the .NET desktop runtime and the OpenVPN engine. Launch **Open Xray** from the Start menu after installation.
+
+## Run from source
+
 1. Use Windows 10 or 11 and install the .NET 10 SDK.
 2. Run the following commands from this directory.
 
@@ -32,3 +36,11 @@ Open Xray is a Windows OpenVPN client with direct-routing rules for IP addresses
 dotnet build OpenXray.slnx -c Release
 dotnet test OpenXray.slnx -c Release --no-build
 ```
+
+To build a local x64 MSI and SHA-256 checksum using WiX, run:
+
+```powershell
+.\installer\Build-Installer.ps1 -Version 0.1.0
+```
+
+GitHub Actions builds and tests the MSI on pushes to `main` and pull requests. Pushing a new tag in the form `vMAJOR.MINOR.PATCH` creates a GitHub release with the tested MSI and its checksum. The installer bundles the unmodified [sing-box 1.14.4 release](https://github.com/SagerNet/sing-box/releases/tag/v1.14.4). [Corresponding source](https://github.com/SagerNet/sing-box/tree/c005f35300ce76427dc285481ec5695f5b179cd2).

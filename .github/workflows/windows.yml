@@ -1,0 +1,132 @@
+name: Windows installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Select installer version
+        id: version
+        shell: pwsh
+        run: |
+          $version = '0.0.0'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)$') {
+                  throw 'Release tags must use vMAJOR.MINOR.PATCH.'
+              }
+              $version = $Matches[1]
+          }
+          "value=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build and test
+        shell: pwsh
+        run: dotnet test OpenXray.slnx -c Release
+
+      - name: Build MSI
+        shell: pwsh
+        env:
+          INSTALLER_VERSION: ${{ steps.version.outputs.value }}
+        run: ./installer/Build-Installer.ps1 -Version $env:INSTALLER_VERSION
+
+      - name: Test MSI installation and removal
+        shell: pwsh
+        env:
+          INSTALLER_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $installerName = 'OpenXray-{0}-win-x64.msi' -f $env:INSTALLER_VERSION
+          $msi = (Resolve-Path (Join-Path 'artifacts/installer' $installerName)).Path
+          $app = Join-Path $env:ProgramFiles 'Open Xray'
+          function Invoke-WindowsInstaller([string]$Operation, [string]$LogName) {
+              $log = Join-Path $env:RUNNER_TEMP $LogName
+              $arguments = "$Operation `"$msi`" /qn /norestart /L*v `"$log`""
+              $process = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+              if ($process.ExitCode -ne 0) {
+                  if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 60 }
+                  throw "Windows Installer exited with code $($process.ExitCode)."
+              }
+          }
+          Invoke-WindowsInstaller '/i' 'openxray-install.log'
+          try {
+              if (!(Test-Path (Join-Path $app 'OpenXray.exe') -PathType Leaf)) {
+                  throw 'The desktop executable was not installed.'
+              }
+              & (Join-Path $app 'engine/sing-box.exe') version
+              if ($LASTEXITCODE -ne 0) { throw 'The installed OpenVPN engine could not start.' }
+              $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Open Xray.lnk'
+              if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'The Start menu shortcut was not installed.' }
+          }
+          finally {
+              Invoke-WindowsInstaller '/x' 'openxray-uninstall.log'
+          }
+          if (Test-Path (Join-Path $app 'OpenXray.exe')) { throw 'The application file remains after uninstall.' }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: open-xray-installer
+          path: artifacts/installer/OpenXray-*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: open-xray-installer
+          path: release
+
+      - name: Publish GitHub release
+        shell: bash
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INSTALLER_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          installer="OpenXray-${INSTALLER_VERSION}-win-x64.msi"
+          sha256sum --check "${installer}.sha256"
+          if draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [[ "$draft" == 'true' ]]; then
+              gh release upload "$GITHUB_REF_NAME" "$installer" "${installer}.sha256" --clobber
+              gh release edit "$GITHUB_REF_NAME" --draft=false
+            else
+              assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+              grep -Fxq "$installer" <<< "$assets"
+              grep -Fxq "${installer}.sha256" <<< "$assets"
+              echo "Release $GITHUB_REF_NAME is already published."
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "$installer" "${installer}.sha256" \
+              --verify-tag --title "Open Xray $INSTALLER_VERSION" --generate-notes \
+              --notes 'Windows 10/11 (x64). This MSI contains the .NET desktop runtime and the unmodified sing-box 1.14.4 engine. [sing-box corresponding source](https://github.com/SagerNet/sing-box/tree/c005f35300ce76427dc285481ec5695f5b179cd2).'
+          fi
