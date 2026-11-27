@@ -4,7 +4,7 @@ Open Xray is a Windows OpenVPN client with direct-routing rules for IP addresses
 
 ## Set up
 
-On Windows 10 or 11 (x64), download the MSI from this repository's **Releases** page and open it. The installer includes the .NET desktop runtime and the OpenVPN engine. Launch **Open Xray** from the Start menu after installation.
+On Windows 10 or 11 (x64), download the MSI from this repository's **Releases** page and open it. The installer includes the .NET desktop runtime and the OpenVPN engine. Launch **Open Xray** from the desktop or Start menu. During an upgrade, Windows Installer removes the previous version before installing new files and rolls back if removal or installation fails.
 
 ## Run from source
 
@@ -20,15 +20,15 @@ On Windows 10 or 11 (x64), download the MSI from this repository's **Releases** 
 
 3. Import your company’s `.ovpn` file on the **Connection** page. If it refers to certificates or keys by file name, place them beside the profile before importing.
 4. In **Split tunneling**, add exceptions under **IP addresses**, **Domains**, or **Applications**.
-5. Disconnect any active OpenVPN Connect session. Select **Connect** in Open Xray and accept the administrator prompt if shown. If the app restarts with administrator access, select **Connect** again.
+5. Disconnect any active OpenVPN Connect session. Select **Connect** in Open Xray and accept the administrator prompt if shown. After the restart, enter any requested VPN username and password and the separate **Private-key passphrase**, then select **Connect**.
 
 ## Profiles and routes
 
-- Imported profiles and rules are kept in a store encrypted for your Windows account at `%LOCALAPPDATA%\OpenXray\profiles.dat`. **Save .ovpn as…** exports a regular OpenVPN file, including any embedded private key. The app does not save usernames or passwords entered at connection time.
+- Imported profiles and rules are kept in a store encrypted for your Windows account at `%LOCALAPPDATA%\OpenXray\profiles.dat`. **Save .ovpn as…** exports a regular OpenVPN file and preserves private-key encryption. The app does not save credentials entered at connection time.
 - Unmatched traffic uses the VPN. IP rules accept IPv4 and IPv6 addresses or CIDR ranges. `example.com` matches one hostname and `*.example.com` matches its subdomains. Application rules accept an executable name or the full path to a specific `.exe`.
 - Rules apply to every profile. Reconnect after editing rules to apply them to the active tunnel.
 - Hostname detection uses DNS responses and supported traffic such as HTTP and TLS. Applications that hide the hostname from the system may need an IP or executable rule. Ordinary queries use the DNS settings pushed by the server. Matching domain rules use the normal network resolver.
-- The profile importer supports TUN profiles with TCP or UDP, CA and client certificates, common TLS control channel keys, and username/password authentication. OpenVPN Connect-specific sign-in, browser SSO, encrypted private keys, scripts, and TAP profiles are outside this release. Your VPN administrator can confirm which authentication and DNS settings your profile uses.
+- The profile importer supports TUN profiles with TCP or UDP, CA and client certificates, common TLS control channel keys, username/password authentication, and encrypted PKCS#8 and legacy OpenSSL PEM private keys. Open Xray prompts for credentials when a profile specifies a password file. OpenVPN Connect-specific sign-in, browser SSO, scripts, and TAP profiles are outside this release.
 
 ## Build and verify
 

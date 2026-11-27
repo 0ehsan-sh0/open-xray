@@ -53,37 +53,35 @@ jobs:
           INSTALLER_VERSION: ${{ steps.version.outputs.value }}
         run: ./installer/Build-Installer.ps1 -Version $env:INSTALLER_VERSION
 
-      - name: Test MSI installation and removal
+      - name: Test MSI installation, upgrade, and removal
         shell: pwsh
         env:
           INSTALLER_VERSION: ${{ steps.version.outputs.value }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $installerName = 'OpenXray-{0}-win-x64.msi' -f $env:INSTALLER_VERSION
-          $msi = (Resolve-Path (Join-Path 'artifacts/installer' $installerName)).Path
-          $app = Join-Path $env:ProgramFiles 'Open Xray'
-          function Invoke-WindowsInstaller([string]$Operation, [string]$LogName) {
-              $log = Join-Path $env:RUNNER_TEMP $LogName
-              $arguments = "$Operation `"$msi`" /qn /norestart /L*v `"$log`""
-              $process = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-              if ($process.ExitCode -ne 0) {
-                  if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 60 }
-                  throw "Windows Installer exited with code $($process.ExitCode)."
+          $testArguments = @{ InstallerPath = Join-Path 'artifacts/installer' $installerName }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              $releases = gh release list --limit 100 --exclude-drafts --exclude-pre-releases --json tagName
+              if ($LASTEXITCODE -ne 0) { throw 'Could not list previous releases.' }
+              $previous = $releases | ConvertFrom-Json |
+                  Where-Object { $_.tagName -cmatch '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -lt [version]$env:INSTALLER_VERSION } |
+                  Sort-Object { [version]$_.tagName.Substring(1) } -Descending | Select-Object -First 1
+              if ($previous) {
+                  $previousDirectory = Join-Path $env:RUNNER_TEMP 'openxray-previous'
+                  $previousName = 'OpenXray-{0}-win-x64.msi' -f $previous.tagName.Substring(1)
+                  gh release download $previous.tagName --pattern $previousName --pattern "$previousName.sha256" --dir $previousDirectory
+                  if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous installer and checksum.' }
+                  $previousMsi = Join-Path $previousDirectory $previousName
+                  $checksum = (Get-Content -LiteralPath "$previousMsi.sha256" -Raw).Trim().Split(' ')[0]
+                  if ((Get-FileHash -LiteralPath $previousMsi -Algorithm SHA256).Hash -ne $checksum) {
+                      throw 'The previous MSI did not match its published checksum.'
+                  }
+                  $testArguments.PreviousInstallerPath = $previousMsi
               }
           }
-          Invoke-WindowsInstaller '/i' 'openxray-install.log'
-          try {
-              if (!(Test-Path (Join-Path $app 'OpenXray.exe') -PathType Leaf)) {
-                  throw 'The desktop executable was not installed.'
-              }
-              & (Join-Path $app 'engine/sing-box.exe') version
-              if ($LASTEXITCODE -ne 0) { throw 'The installed OpenVPN engine could not start.' }
-              $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Open Xray.lnk'
-              if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'The Start menu shortcut was not installed.' }
-          }
-          finally {
-              Invoke-WindowsInstaller '/x' 'openxray-uninstall.log'
-          }
-          if (Test-Path (Join-Path $app 'OpenXray.exe')) { throw 'The application file remains after uninstall.' }
+          ./installer/Test-Installer.ps1 @testArguments
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

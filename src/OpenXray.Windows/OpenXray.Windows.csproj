@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OpenXray.Core\OpenXray.Core.csproj" />
+    <Resource Include="Assets\OpenXray.ico" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -12,6 +13,7 @@
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>OpenXray</AssemblyName>
+    <ApplicationIcon>Assets\OpenXray.ico</ApplicationIcon>
   </PropertyGroup>
 
 </Project>

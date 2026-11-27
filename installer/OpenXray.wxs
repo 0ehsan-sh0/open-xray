@@ -2,7 +2,10 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
     <Package Name="Open Xray" Manufacturer="Open Xray" Version="$(var.ProductVersion)"
              UpgradeCode="94CD6B3B-1FD8-4D13-AD2C-8B46E68E05F6" Scope="perMachine" InstallerVersion="500">
-        <MajorUpgrade DowngradeErrorMessage="A newer version of Open Xray is already installed." />
+        <MajorUpgrade Schedule="afterInstallInitialize" IgnoreRemoveFailure="no"
+                      DowngradeErrorMessage="A newer version of Open Xray is already installed." />
+        <Icon Id="OpenXray.ico" SourceFile="!(bindpath.Assets)\OpenXray.ico" />
+        <Property Id="ARPPRODUCTICON" Value="OpenXray.ico" />
         <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
         <StandardDirectory Id="ProgramFiles64Folder">
             <Directory Id="INSTALLFOLDER" Name="Open Xray">
@@ -10,7 +13,9 @@
                     <File Id="AppExecutable" Source="!(bindpath.Payload)\OpenXray.exe" KeyPath="yes" />
                     <File Source="!(bindpath.Payload)\ThirdPartyNotices.txt" />
                     <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Open Xray"
-                              Target="[#AppExecutable]" WorkingDirectory="INSTALLFOLDER" />
+                              Target="[#AppExecutable]" WorkingDirectory="INSTALLFOLDER" Icon="OpenXray.ico" />
+                    <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="Open Xray"
+                              Target="[#AppExecutable]" WorkingDirectory="INSTALLFOLDER" Icon="OpenXray.ico" />
                 </Component>
                 <Directory Id="NOTICESDIR" Name="licenses">
                     <Component Id="RuntimeLicenses" Guid="C9B2CC73-DC1A-4939-9D92-76D175F9EE6C">
@@ -18,6 +23,7 @@
                         <File Source="!(bindpath.Payload)\licenses\runtime-THIRD-PARTY-NOTICES.TXT" />
                         <File Source="!(bindpath.Payload)\licenses\wpf-LICENSE.TXT" />
                         <File Source="!(bindpath.Payload)\licenses\wpf-THIRD-PARTY-NOTICES.TXT" />
+                        <File Source="!(bindpath.Payload)\licenses\bouncycastle-LICENSE.txt" />
                     </Component>
                 </Directory>
                 <Directory Id="ENGINEDIR" Name="engine">
@@ -31,6 +37,7 @@
             </Directory>
         </StandardDirectory>
         <StandardDirectory Id="ProgramMenuFolder" />
+        <StandardDirectory Id="DesktopFolder" />
         <Feature Id="OpenXray" Title="Open Xray" Level="1">
             <ComponentRef Id="DesktopApp" />
             <ComponentRef Id="OpenVpnEngine" />

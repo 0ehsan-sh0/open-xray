@@ -14,3 +14,7 @@ https://github.com/dotnet/runtime/blob/release/10.0/LICENSE.TXT
 https://github.com/dotnet/runtime/blob/release/10.0/THIRD-PARTY-NOTICES.TXT
 https://github.com/dotnet/wpf/blob/release/10.0/LICENSE.TXT
 https://github.com/dotnet/wpf/blob/release/10.0/THIRD-PARTY-NOTICES.TXT
+
+Bouncy Castle Cryptography 2.7.0
+See licenses\bouncycastle-LICENSE.txt for the MIT license.
+https://github.com/bcgit/bc-csharp/tree/release-2.7.0

@@ -43,12 +43,13 @@ try {
     $runtimeLicenses = Join-Path $payload 'licenses'
     New-Item -ItemType Directory -Path $runtimeLicenses | Out-Null
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'licenses') -File |
-        Where-Object Name -Match '^(runtime|wpf)-' | Copy-Item -Destination $runtimeLicenses
+        Where-Object Name -Match '^(runtime|wpf|bouncycastle)-' | Copy-Item -Destination $runtimeLicenses
 
     New-Item -ItemType Directory -Path $output -Force | Out-Null
     $msi = Join-Path $output "OpenXray-$Version-win-x64.msi"
+    $assets = Join-Path $repository 'src\OpenXray.Windows\Assets'
     dotnet tool run wix -- build installer/OpenXray.wxs -arch x64 -pdbtype none -bindpath "Payload=$payload" `
-        -d "ProductVersion=$Version" -o $msi
+        -bindpath "Assets=$assets" -d "ProductVersion=$Version" -o $msi
     if ($LASTEXITCODE -ne 0) { throw 'Building the MSI failed.' }
 
     $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
