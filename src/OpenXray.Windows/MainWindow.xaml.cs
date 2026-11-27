@@ -1,0 +1,374 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Microsoft.Win32;
+using OpenXray.Core;
+
+namespace OpenXray.Windows;
+
+public partial class MainWindow : Window
+{
+    private readonly ProfileStore store = new();
+    private readonly TunnelSession tunnel;
+    private SavedSettings settings = SavedSettings.Empty;
+    private OpenVpnProfile? profile;
+    private bool refreshingProfiles;
+    private bool storeAvailable = true;
+    private BypassKind ruleKind;
+
+    public MainWindow()
+    {
+        tunnel = new TunnelSession(Dispatcher);
+        InitializeComponent();
+        tunnel.Changed += RefreshConnection;
+        try
+        {
+            settings = store.Load();
+        }
+        catch (Exception ex) when (IsStoreError(ex))
+        {
+            storeAvailable = false;
+            ConnectionFeedback.Text = "The saved profiles could not be opened with this Windows account.";
+        }
+        RefreshProfiles();
+        ShowRuleTab(BypassKind.Ip);
+    }
+
+    private SavedProfile? SelectedProfile => settings.Profiles.FirstOrDefault(item => item.Id == settings.Selected);
+
+    private void NavigationChanged(object sender, RoutedEventArgs e)
+    {
+        if (ConnectionPage is null || RulesPage is null) return;
+        bool showRules = sender == RulesNav;
+        ConnectionPage.Visibility = showRules ? Visibility.Collapsed : Visibility.Visible;
+        RulesPage.Visibility = showRules ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ImportClicked(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "Import an OpenVPN profile", Filter = "OpenVPN profiles (*.ovpn)|*.ovpn" };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            if (new FileInfo(dialog.FileName).Length > 2_000_000)
+                throw new FormatException("Choose an .ovpn profile under 2 MB.");
+
+            var imported = OpenVpnProfile.Parse(File.ReadAllBytes(dialog.FileName),
+                reference => ProfileStore.ReadMaterial(dialog.FileName, reference));
+            var existing = settings.Profiles.FirstOrDefault(item => item.File.AsSpan().SequenceEqual(imported.SavedFile));
+            var entry = existing ?? new SavedProfile(Guid.NewGuid(), Path.GetFileNameWithoutExtension(dialog.FileName), imported.SavedFile);
+            var updated = existing is null ? settings.Profiles.Append(entry).ToArray() : settings.Profiles;
+            if (!TrySave(settings with { Profiles = updated, Selected = entry.Id }, ConnectionFeedback)) return;
+            RefreshProfiles();
+            ConnectionFeedback.Text = existing is null ? "Profile saved on this PC." : "This profile is already saved.";
+        }
+        catch (Exception ex) when (IsStoreError(ex) || ex is FormatException or ArgumentException)
+        {
+            ConnectionFeedback.Text = ex is FormatException ? ex.Message : "The profile or one of its certificate files could not be imported.";
+        }
+    }
+
+    private void ExportClicked(object sender, RoutedEventArgs e)
+    {
+        if (SelectedProfile is not { } entry) return;
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save an OpenVPN profile",
+            Filter = "OpenVPN profiles (*.ovpn)|*.ovpn",
+            DefaultExt = ".ovpn",
+            AddExtension = true,
+            FileName = $"{entry.Name}.ovpn"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            File.WriteAllBytes(dialog.FileName, entry.File);
+            ConnectionFeedback.Text = "The .ovpn file was saved.";
+        }
+        catch (Exception ex) when (IsStoreError(ex))
+        {
+            ConnectionFeedback.Text = "The .ovpn file could not be written. Choose another location.";
+        }
+    }
+
+    private void RemoveProfileClicked(object sender, RoutedEventArgs e)
+    {
+        if (SelectedProfile is not { } entry || tunnel.Active) return;
+        if (MessageBox.Show(this, $"Remove the saved copy of {entry.Name}?", "Remove VPN profile",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+
+        var updated = settings.Profiles.Where(item => item.Id != entry.Id).ToArray();
+        if (!TrySave(settings with { Profiles = updated, Selected = updated.FirstOrDefault()?.Id }, ConnectionFeedback)) return;
+        RefreshProfiles();
+        ConnectionFeedback.Text = "Saved profile removed.";
+    }
+
+    private void ProfileChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (refreshingProfiles || tunnel.Active || ProfilePicker.SelectedItem is not SavedProfile entry || settings.Selected == entry.Id)
+            return;
+        ConnectionFeedback.Text = "";
+        TrySave(settings with { Selected = entry.Id }, ConnectionFeedback);
+        RefreshProfiles();
+    }
+
+    private void RefreshProfiles()
+    {
+        refreshingProfiles = true;
+        ProfilePicker.ItemsSource = settings.Profiles;
+        ProfilePicker.SelectedItem = SelectedProfile;
+        refreshingProfiles = false;
+        Username.Clear();
+        Password.Clear();
+        profile = null;
+        if (SelectedProfile is { } entry)
+        {
+            try { profile = OpenVpnProfile.Parse(entry.File); }
+            catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
+            {
+                ConnectionFeedback.Text = "This saved profile could not be read. Import a valid .ovpn file.";
+            }
+        }
+        ProfileDetails.Visibility = SelectedProfile is null ? Visibility.Collapsed : Visibility.Visible;
+        NoProfile.Visibility = SelectedProfile is null ? Visibility.Visible : Visibility.Collapsed;
+        CredentialsPanel.Visibility = profile?.RequiresCredentials == true ? Visibility.Visible : Visibility.Collapsed;
+        ServerText.Text = profile is null ? "Profile unavailable" : profile.Server;
+        RefreshConnection();
+    }
+
+    private async void ConnectClicked(object sender, RoutedEventArgs e)
+    {
+        if (tunnel.Active)
+        {
+            tunnel.Stop();
+            return;
+        }
+        if (profile is null) return;
+        ConnectionFeedback.Text = "";
+        if (!File.Exists(TunnelSession.EnginePath))
+        {
+            ConnectionFeedback.Text = "Install sing-box with Install-Engine.ps1, then try again.";
+            return;
+        }
+        if (!TunnelSession.IsElevated)
+        {
+            RestartAsAdministrator();
+            return;
+        }
+        if (profile.RequiresCredentials && (string.IsNullOrWhiteSpace(Username.Text) || Password.Password.Length == 0))
+        {
+            ConnectionFeedback.Text = "Enter the username and password for this VPN profile.";
+            return;
+        }
+
+        string configuration;
+        try
+        {
+            configuration = EngineConfiguration.Create(profile, settings.Bypass, Username.Text, Password.Password,
+                TunnelSession.FindLocalResolver());
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Net.NetworkInformation.NetworkInformationException)
+        {
+            ConnectionFeedback.Text = "Windows could not determine the network settings. Check your internet connection.";
+            return;
+        }
+
+        Password.Clear();
+        await tunnel.StartAsync(configuration);
+    }
+
+    private void RestartAsAdministrator()
+    {
+        try
+        {
+            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
+            if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                start.ArgumentList.Add(typeof(MainWindow).Assembly.Location);
+            using var elevated = Process.Start(start);
+            if (elevated is null) throw new InvalidOperationException("Windows did not launch the app.");
+            Close();
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            ConnectionFeedback.Text = "Administrator access is required to create the Windows VPN tunnel.";
+        }
+    }
+
+    private void RefreshConnection()
+    {
+        string label = tunnel.Status == TunnelStatus.Failed ? "Connection failed" : tunnel.Status.ToString();
+        MainStatus.Text = label;
+        RailStatus.Text = label;
+        Color color = tunnel.Status switch
+        {
+            TunnelStatus.Connected => Color.FromRgb(0, 133, 109),
+            TunnelStatus.Connecting or TunnelStatus.Reconnecting or TunnelStatus.Disconnecting => Color.FromRgb(170, 106, 21),
+            TunnelStatus.Failed => Color.FromRgb(177, 68, 64),
+            _ => Color.FromRgb(122, 149, 146)
+        };
+        StatusDot.Fill = new SolidColorBrush(color);
+        RailDot.Fill = tunnel.Status == TunnelStatus.Connected ? new SolidColorBrush(Color.FromRgb(125, 222, 196)) : StatusDot.Fill;
+        ConnectionDetail.Text = tunnel.Detail ?? (profile is null
+            ? "Import a profile to get started."
+            : File.Exists(TunnelSession.EnginePath)
+                ? "Ready when you are."
+                : "Install the sing-box engine to connect.");
+        ConnectButton.IsEnabled = (profile is not null || tunnel.Active) && tunnel.Status != TunnelStatus.Disconnecting;
+        ConnectButton.Content = tunnel.Status switch
+        {
+            TunnelStatus.Disconnecting => "Disconnecting…",
+            TunnelStatus.Connecting => "Cancel",
+            TunnelStatus.Connected or TunnelStatus.Reconnecting => "Disconnect",
+            _ when profile is not null && File.Exists(TunnelSession.EnginePath) && !TunnelSession.IsElevated => "Connect as admin",
+            _ => "Connect"
+        };
+        ImportButton.IsEnabled = !tunnel.Active && storeAvailable;
+        ProfilePicker.IsEnabled = !tunnel.Active && storeAvailable;
+        CredentialsPanel.IsEnabled = !tunnel.Active;
+        RemoveProfileButton.IsEnabled = !tunnel.Active && storeAvailable;
+    }
+
+    private void RuleTabChanged(object sender, RoutedEventArgs e)
+    {
+        if (RuleInput is null) return;
+        ShowRuleTab(sender == DomainsTab ? BypassKind.Domain : sender == ApplicationsTab ? BypassKind.Application : BypassKind.Ip);
+    }
+
+    private void ShowRuleTab(BypassKind kind)
+    {
+        ruleKind = kind;
+        (RuleLabel.Content, RuleHint.Text) = kind switch
+        {
+            BypassKind.Domain => ("_Domain", "example.com matches one host. *.example.com matches its subdomains."),
+            BypassKind.Application => ("_Windows executable", "Enter a name such as app.exe, or browse to match a specific file."),
+            _ => ("_IP address or CIDR range", "For example, 203.0.113.42 or 2001:db8::/48.")
+        };
+        BrowseAppButton.Visibility = kind == BypassKind.Application ? Visibility.Visible : Visibility.Collapsed;
+        RuleInput.Clear();
+        RuleFeedback.Text = "Rules apply to every saved profile.";
+        RefreshRules();
+    }
+
+    private string[] CurrentRules => ruleKind switch
+    {
+        BypassKind.Domain => settings.Bypass.Domains,
+        BypassKind.Application => settings.Bypass.Applications,
+        _ => settings.Bypass.Ips
+    };
+
+    private void RefreshRules()
+    {
+        RuleList.ItemsSource = CurrentRules;
+        RuleCount.Text = $"Saved rules ({CurrentRules.Length})";
+        EmptyRules.Visibility = CurrentRules.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RemoveRuleButton.IsEnabled = RuleList.SelectedIndex >= 0;
+    }
+
+    private void BrowseAppClicked(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "Choose a Windows application", Filter = "Applications (*.exe)|*.exe" };
+        if (dialog.ShowDialog(this) == true)
+            RuleInput.Text = dialog.FileName;
+    }
+
+    private void AddRuleClicked(object sender, RoutedEventArgs e) => AddRule();
+
+    private void RuleInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        AddRule();
+    }
+
+    private void AddRule()
+    {
+        try
+        {
+            string rule = BypassRules.Normalize(ruleKind, RuleInput.Text);
+            if (CurrentRules.Contains(rule, StringComparer.OrdinalIgnoreCase))
+            {
+                RuleFeedback.Text = "This rule is already saved.";
+                return;
+            }
+            if (SaveRules(CurrentRules.Append(rule).ToArray()))
+            {
+                RuleInput.Clear();
+                RuleInput.Focus();
+            }
+        }
+        catch (FormatException ex)
+        {
+            RuleFeedback.Text = ex.Message;
+        }
+    }
+
+    private void RuleSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (RemoveRuleButton is not null)
+            RemoveRuleButton.IsEnabled = RuleList.SelectedIndex >= 0;
+    }
+
+    private void RemoveRuleClicked(object sender, RoutedEventArgs e) => RemoveRule();
+
+    private void RuleListKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Delete) return;
+        e.Handled = true;
+        RemoveRule();
+    }
+
+    private void RemoveRule()
+    {
+        if (RuleList.SelectedItem is string selected)
+            SaveRules(CurrentRules.Where(rule => rule != selected).ToArray());
+    }
+
+    private bool SaveRules(string[] updated)
+    {
+        var bypass = ruleKind switch
+        {
+            BypassKind.Domain => settings.Bypass with { Domains = updated },
+            BypassKind.Application => settings.Bypass with { Applications = updated },
+            _ => settings.Bypass with { Ips = updated }
+        };
+        if (!TrySave(settings with { Bypass = bypass }, RuleFeedback)) return false;
+        RefreshRules();
+        RuleFeedback.Text = tunnel.Active
+            ? "Rules saved. Reconnect to apply your changes."
+            : "Rules saved for every profile.";
+        return true;
+    }
+
+    private bool TrySave(SavedSettings updated, TextBlock feedback)
+    {
+        try
+        {
+            if (!storeAvailable) throw new InvalidDataException();
+            store.Save(updated);
+            settings = updated;
+            return true;
+        }
+        catch (Exception ex) when (IsStoreError(ex))
+        {
+            feedback.Text = "Your changes could not be saved to the current Windows account.";
+            return false;
+        }
+    }
+
+    private static bool IsStoreError(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException
+        or CryptographicException or JsonException;
+
+    protected override void OnClosed(EventArgs e)
+    {
+        tunnel.Dispose();
+        base.OnClosed(e);
+    }
+}

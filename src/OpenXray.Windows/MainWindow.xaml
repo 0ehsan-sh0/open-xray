@@ -1,0 +1,303 @@
+<Window x:Class="OpenXray.Windows.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Open Xray" Width="1040" Height="690" MinWidth="825" MinHeight="610"
+        WindowStartupLocation="CenterScreen" Background="#F3F7F6" Foreground="#162B2D"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" UseLayoutRounding="True">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Outline" Color="#CCDAD8"/>
+        <SolidColorBrush x:Key="Muted" Color="#4F6667"/>
+        <SolidColorBrush x:Key="Teal" Color="#007668"/>
+        <Style x:Key="Title" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI"/>
+            <Setter Property="FontSize" Value="36"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="LineHeight" Value="22"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Outline}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style x:Key="Action" TargetType="Button">
+            <Setter Property="Padding" Value="15,9"/>
+            <Setter Property="Foreground" Value="#173438"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Outline}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" CornerRadius="6" Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#67A197"/>
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.78"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#33AA98"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Action}">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{StaticResource Teal}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Teal}"/>
+        </Style>
+        <Style x:Key="Field" TargetType="Control">
+            <Setter Property="MinHeight" Value="39"/>
+            <Setter Property="Padding" Value="9,7"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Outline}"/>
+            <Setter Property="Background" Value="White"/>
+        </Style>
+        <Style x:Key="Nav" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#CEE0E1"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Surface" CornerRadius="6" Padding="12,11" Background="Transparent"
+                                BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#213C40"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#2A474A"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#70D2BE"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Tab" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Surface" Padding="18,12" BorderThickness="0,0,0,2"
+                                BorderBrush="Transparent" Background="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#EEF6F3"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource Teal}"/>
+                                <Setter Property="Foreground" Value="{StaticResource Teal}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#DCEEE9"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="218"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Border Background="#172B2F" Padding="18,25,18,20">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,1,0,34">
+                    <Border Width="37" Height="37" Background="#B0DED3" CornerRadius="9">
+                        <TextBlock Text="&#xE839;" FontFamily="Segoe MDL2 Assets" Foreground="#144942" FontSize="19"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="Open Xray" Foreground="#F4FAF9" FontSize="21" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="10,0,0,2"/>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <RadioButton x:Name="ConnectionNav" GroupName="Nav" Style="{StaticResource Nav}" IsChecked="True"
+                                 Checked="NavigationChanged" AutomationProperties.Name="Connection">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE701;" FontFamily="Segoe MDL2 Assets" Width="24" VerticalAlignment="Center"/>
+                            <TextBlock Text="Connection"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="RulesNav" GroupName="Nav" Style="{StaticResource Nav}" Checked="NavigationChanged"
+                                 Margin="0,5,0,0" AutomationProperties.Name="Split tunneling">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" Width="24" VerticalAlignment="Center"/>
+                            <TextBlock Text="Split tunneling"/>
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="6,0,6,0">
+                    <Border BorderBrush="#3A5255" BorderThickness="0,1,0,0" Margin="0,0,0,13"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="RailDot" Width="8" Height="8" Fill="#98ADAF" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="RailStatus" Foreground="#D1E1E0" Text="Disconnected"/>
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <ScrollViewer x:Name="ConnectionPage" Grid.Column="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="36,29,36,32" MaxWidth="820">
+                <TextBlock Text="Connection" Style="{StaticResource Title}"/>
+                <TextBlock Text="Connect to your company network using an OpenVPN profile."
+                           Style="{StaticResource Hint}" Margin="0,4,0,24"/>
+                <Border Style="{StaticResource Card}" Background="#E0F0EB" BorderBrush="#C6E0D8" Padding="20" Margin="0,0,0,17">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#819A98" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="MainStatus" Text="Disconnected" FontSize="23" FontWeight="SemiBold"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                            <TextBlock x:Name="ConnectionDetail" Style="{StaticResource Hint}" Margin="0,5,0,0"/>
+                        </StackPanel>
+                        <Button x:Name="ConnectButton" Grid.Column="1" Content="Connect" MinWidth="125" VerticalAlignment="Center"
+                                Click="ConnectClicked" Style="{StaticResource Primary}"/>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Padding="20">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button x:Name="ImportButton" DockPanel.Dock="Right" Content="Import .ovpn" Click="ImportClicked" Style="{StaticResource Action}"/>
+                            <TextBlock Text="VPN profile" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <TextBlock x:Name="NoProfile" Text="Choose the .ovpn file provided by your company."
+                                   Style="{StaticResource Hint}" Margin="0,8,0,6"/>
+                        <StackPanel x:Name="ProfileDetails" Visibility="Collapsed">
+                            <ComboBox x:Name="ProfilePicker" Margin="0,13,0,0" MinHeight="38" VerticalContentAlignment="Center"
+                                      SelectionChanged="ProfileChanged" AutomationProperties.Name="Saved VPN profile"/>
+                            <TextBlock x:Name="ServerText" Style="{StaticResource Hint}" Margin="0,7,0,13"/>
+                            <Grid x:Name="CredentialsPanel" Margin="0,0,0,14" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="13"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <Label Content="_Username" Target="{Binding ElementName=Username}" Padding="0,0,0,5"/>
+                                    <TextBox x:Name="Username" Style="{StaticResource Field}" MaxLength="512"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Label Content="_Password" Target="{Binding ElementName=Password}" Padding="0,0,0,5"/>
+                                    <PasswordBox x:Name="Password" Style="{StaticResource Field}" MaxLength="4096"/>
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Save .ovpn as…" Click="ExportClicked" Style="{StaticResource Action}"/>
+                                <Button x:Name="RemoveProfileButton" Content="Remove profile" Click="RemoveProfileClicked"
+                                        Style="{StaticResource Action}" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="ConnectionFeedback" Style="{StaticResource Hint}" Margin="0,14,0,0"
+                           AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid x:Name="RulesPage" Grid.Column="1" Margin="36,29,36,27" MaxWidth="820" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel Margin="0,0,0,24">
+                <TextBlock Text="Split tunneling" Style="{StaticResource Title}"/>
+                <TextBlock Text="Choose what uses your regular internet connection while the VPN is connected."
+                           Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+            </StackPanel>
+            <Border Grid.Row="1" Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border BorderBrush="{StaticResource Outline}" BorderThickness="0,0,0,1">
+                        <StackPanel Orientation="Horizontal" Margin="7,0,0,0">
+                            <RadioButton x:Name="IpsTab" Content="IP addresses" GroupName="RuleType" Style="{StaticResource Tab}"
+                                         IsChecked="True" Checked="RuleTabChanged"/>
+                            <RadioButton x:Name="DomainsTab" Content="Domains" GroupName="RuleType" Style="{StaticResource Tab}" Checked="RuleTabChanged"/>
+                            <RadioButton x:Name="ApplicationsTab" Content="Applications" GroupName="RuleType" Style="{StaticResource Tab}" Checked="RuleTabChanged"/>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel Grid.Row="1" Margin="20,16,20,12">
+                        <Label x:Name="RuleLabel" Target="{Binding ElementName=RuleInput}" FontWeight="SemiBold" Padding="0,0,0,5"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="RuleInput" Style="{StaticResource Field}" MaxLength="1024" KeyDown="RuleInputKeyDown"/>
+                            <Button x:Name="BrowseAppButton" Grid.Column="1" Content="Browse…" Click="BrowseAppClicked"
+                                    Style="{StaticResource Action}" Margin="8,0,0,0" Visibility="Collapsed"/>
+                            <Button Grid.Column="2" Content="Add rule" Click="AddRuleClicked" Style="{StaticResource Primary}" Margin="8,0,0,0"/>
+                        </Grid>
+                        <TextBlock x:Name="RuleHint" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+                    </StackPanel>
+                    <Grid Grid.Row="2" Margin="20,1,20,15">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="RuleCount" FontWeight="SemiBold" Margin="0,0,0,7"/>
+                        <Border Grid.Row="1" Background="#F4F8F7" BorderBrush="{StaticResource Outline}" BorderThickness="1" CornerRadius="6">
+                            <Grid>
+                                <ListBox x:Name="RuleList" Background="Transparent" BorderThickness="0" Padding="4"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         SelectionChanged="RuleSelectionChanged" KeyDown="RuleListKeyDown"
+                                         AutomationProperties.Name="Saved bypass rules">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" Padding="7,6" TextWrapping="Wrap"/>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock x:Name="EmptyRules" Text="No rules added yet." Style="{StaticResource Hint}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            </Grid>
+                        </Border>
+                        <Button x:Name="RemoveRuleButton" Grid.Row="2" Content="Remove selected" Click="RemoveRuleClicked"
+                                Margin="0,10,0,0" HorizontalAlignment="Right" Style="{StaticResource Action}" IsEnabled="False"/>
+                    </Grid>
+                </Grid>
+            </Border>
+            <TextBlock x:Name="RuleFeedback" Grid.Row="2" Style="{StaticResource Hint}" Margin="0,12,0,0"
+                       AutomationProperties.LiveSetting="Polite"/>
+        </Grid>
+    </Grid>
+</Window>

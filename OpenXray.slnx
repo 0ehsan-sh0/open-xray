@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OpenXray.Core/OpenXray.Core.csproj" />
+    <Project Path="src/OpenXray.Windows/OpenXray.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OpenXray.Core.Tests/OpenXray.Core.Tests.csproj" />
+  </Folder>
+</Solution>
